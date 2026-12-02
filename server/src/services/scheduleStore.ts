@@ -25,6 +25,8 @@ interface ScheduleStoreOptions {
   };
   defaultIntervalMinutes?: number;
   defaultDailyTime?: string;
+  /** 未保存过设置时的默认模式，缺省为 interval。 */
+  defaultMode?: ScheduleMode;
 }
 
 export interface ScheduleInput {
@@ -49,6 +51,7 @@ export function createScheduleStore({
   messages,
   defaultIntervalMinutes = 30,
   defaultDailyTime = '09:00',
+  defaultMode = 'interval',
 }: ScheduleStoreOptions) {
   const MODE_KEY = `${keyPrefix}_mode`;
   const INTERVAL_KEY = `${keyPrefix}_interval`;
@@ -61,7 +64,9 @@ export function createScheduleStore({
     });
     const values = new Map(rows.map(row => [row.key, row.value]));
 
-    const mode: ScheduleMode = values.get(MODE_KEY) === 'daily' ? 'daily' : 'interval';
+    const rawMode = values.get(MODE_KEY);
+    const mode: ScheduleMode =
+      rawMode === 'daily' ? 'daily' : rawMode === 'interval' ? 'interval' : defaultMode;
     const rawInterval = Number(values.get(INTERVAL_KEY));
     const intervalMinutes = ALLOWED_INTERVALS.includes(rawInterval)
       ? rawInterval

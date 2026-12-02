@@ -1,43 +1,32 @@
 import { Server } from 'socket.io';
 import { prisma } from '../db.js';
-import { searchTwitter } from '../services/twitter.js';
-import { searchHackerNews } from '../services/search.js';
-import { searchJuejin } from '../services/juejin.js';
-import { searchGitHub, searchCSDN } from '../services/techSearch.js';
-import { analyzeContent, expandKeyword, preMatchKeyword, summarizeScanDigest, type DigestItem } from '../services/ai.js';
+import {
+  analyzeContent,
+  expandKeyword,
+  preMatchKeyword,
+  summarizeScanDigest,
+  type DigestItem,
+} from '../services/ai.js';
 import { sendScanDigestEmail } from '../services/email.js';
-import { clusterByEvent, dedupeItems, linkCrossSources } from '../services/dedupe.js';
-import { detectQueryType, sourcePriority, type QueryType } from '../services/queryType.js';
-import { cacheKey } from '../services/cache.js';
-import { runSource, sourceStatusRegistry } from '../services/sourceStatus.js';
-import type { SearchResult } from '../types.js';
+import { loadTodayCandidatePool, type RadarCandidate } from '../services/hotspot/candidatePool.js';
 
-// 新鲜度过滤：丢弃超过指定小时数的内容
-// Twitter 层面已通过 since: 限制了时间范围，这里只做兜底
-const MAX_AGE_HOURS = 7 * 24; // 7天
-const SEARCH_CACHE_TTL_MS = Number(process.env.SEARCH_CACHE_TTL_MS || 20 * 60 * 1000);
-const SOURCE_TIMEOUTS: Record<string, number> = {
-  twitter: 30_000,
-  hackernews: 20_000,
-  juejin: 20_000,
-  github: 25_000,
-  csdn: 25_000,
+/** 单个关键词本轮最多送 AI 分析的条数，避免一个词打满配额。 */
+const PER_KEYWORD_AI_QUOTA = 20;
+/** 单轮巡检全局最多送 AI 分析的条数，避免今日候选过多导致成本失控。 */
+const PER_RUN_AI_QUOTA = 80;
+
+const TIER_PRIORITY: Record<string, number> = {
+  T1: 0,
+  T1_5: 1,
+  T2: 2,
+  EXCLUDE_MP: 3,
 };
 
-function filterByFreshness(results: SearchResult[]): SearchResult[] {
-  const cutoff = new Date(Date.now() - MAX_AGE_HOURS * 3600 * 1000);
-  return results.filter(item => {
-    // 没有发布时间的，暂时保留
-    if (!item.publishedAt) return true;
-    return item.publishedAt >= cutoff;
-  });
-}
-
-// 按来源优先级排序：来源基础优先级 + 查询意图动态调整
-function prioritizeResults(results: SearchResult[], queryType?: QueryType): SearchResult[] {
-  return [...results].sort((a, b) => {
-    return sourcePriority(a.source, queryType) - sourcePriority(b.source, queryType);
-  });
+/** 排序：信源分级优先，其次发布时间倒序。 */
+function compareCandidates(a: RadarCandidate, b: RadarCandidate): number {
+  const tierDiff = (TIER_PRIORITY[a.tier ?? ''] ?? 9) - (TIER_PRIORITY[b.tier ?? ''] ?? 9);
+  if (tierDiff !== 0) return tierDiff;
+  return (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0);
 }
 
 export async function runHotspotCheck(io: Server): Promise<void> {
@@ -53,13 +42,27 @@ export async function runHotspotCheck(io: Server): Promise<void> {
     return;
   }
 
+  // 今日候选池：动态（SourceItem）+ 公众号（WechatArticle），只读一次供所有关键词共用
+  const pool = await loadTodayCandidatePool();
+  console.log(
+    `今日候选：动态 ${pool.stats.news} 条，公众号 ${pool.stats.wechat} 条，URL 去重后 ${pool.items.length} 条`
+  );
+
+  if (pool.items.length === 0) {
+    console.log('今日暂无更新条目，巡检结束');
+    return;
+  }
+
   console.log(`Checking ${keywords.length} keywords...`);
 
   let newHotspotsCount = 0;
+  let aiCalls = 0;
+  let globalQuotaReached = false;
   // 本轮新增热点，扫描结束后统一汇总成一封邮件
   const digestItems: DigestItem[] = [];
 
   for (const keyword of keywords) {
+    if (globalQuotaReached) break;
     console.log(`\n📎 Checking keyword: "${keyword.text}"`);
 
     try {
@@ -68,78 +71,37 @@ export async function runHotspotCheck(io: Server): Promise<void> {
       const expandedKeywords = await expandKeyword(keyword.text);
       console.log(`  📋 Expanded to ${expandedKeywords.length} variants: ${expandedKeywords.slice(0, 5).join(', ')}${expandedKeywords.length > 5 ? '...' : ''}`);
 
-      const queryType = detectQueryType(keyword.text);
-      console.log(`  🧠 Query type: ${queryType}`);
+      // 第二步：在今日候选池内做轻量预匹配，未命中不调用 AI
+      const matched: Array<{ candidate: RadarCandidate; preMatch: { matched: boolean; matchedTerms: string[] } }> = [];
+      for (const candidate of pool.items) {
+        const preMatch = preMatchKeyword(`${candidate.title}\n${candidate.content}`, expandedKeywords);
+        if (preMatch.matched) matched.push({ candidate, preMatch });
+      }
 
-      // 第二步：从多个技术来源并行获取数据（社区讨论 + 开源项目 + 中文技术博客）
-      const sourceDefs = [
-        { id: 'twitter', fn: () => searchTwitter(keyword.text) },
-        { id: 'hackernews', fn: () => searchHackerNews(keyword.text) },
-        { id: 'juejin', fn: () => searchJuejin(keyword.text) },
-        { id: 'github', fn: () => searchGitHub(keyword.text) },
-        { id: 'csdn', fn: () => searchCSDN(keyword.text) },
-      ] as const;
+      console.log(`  🎯 预匹配命中 ${matched.length} 条`);
+      if (matched.length === 0) {
+        continue;
+      }
 
-      const outcomes = await Promise.all(
-        sourceDefs.map(def =>
-          runSource(def.id, def.fn, {
-            keyword: keyword.text,
-            timeoutMs: SOURCE_TIMEOUTS[def.id],
-            cacheKey: cacheKey(def.id, keyword.text),
-            cacheTtlMs: SEARCH_CACHE_TTL_MS,
-          })
-        )
-      );
-
-      const allResults: SearchResult[] = [];
-
-      for (const outcome of outcomes) {
-        const { status } = outcome;
-        if (outcome.items.length > 0) {
-          allResults.push(...outcome.items);
-          console.log(`  ${status.label}: ${outcome.items.length} results${status.cacheHit ? '（缓存）' : ''}`);
-        } else {
-          const reason = status.error ? ` - ${status.error}` : '';
-          console.log(`  ${status.label}: ${status.state}${reason}`);
+      let processed = 0;
+      const ordered = [...matched].sort((a, b) => compareCandidates(a.candidate, b.candidate));
+      for (const { candidate, preMatch } of ordered) {
+        if (processed >= PER_KEYWORD_AI_QUOTA) {
+          console.log(`  ⏸ 关键词配额用尽（${PER_KEYWORD_AI_QUOTA} 条），跳过剩余 ${matched.length - processed} 条`);
+          break;
         }
-      }
+        if (aiCalls >= PER_RUN_AI_QUOTA) {
+          console.log(`  ⏸ 本轮 AI 配额用尽（${PER_RUN_AI_QUOTA} 条），停止后续关键词`);
+          globalQuotaReached = true;
+          break;
+        }
 
-      io.emit('source:status', sourceStatusRegistry.snapshot());
-
-      // 语义去重 → 跨源关联 → 新鲜度过滤 → 按意图调整来源优先级
-      const uniqueResults = dedupeItems(allResults, keyword.text);
-      linkCrossSources(uniqueResults, keyword.text);
-      const freshResults = filterByFreshness(uniqueResults);
-      const sortedResults = prioritizeResults(freshResults, queryType);
-      const clusters = clusterByEvent(sortedResults, keyword.text);
-
-      if (clusters.length > 0) {
-        const summary = clusters
-          .slice(0, 3)
-          .map(cluster => `${cluster.sources.join('/')}(${cluster.size})`)
-          .join('、');
-        console.log(`  🧩 同频热点 ${clusters.length} 组: ${summary}`);
-      }
-
-      console.log(`  Total: ${allResults.length} raw → ${uniqueResults.length} unique → ${freshResults.length} fresh (within ${MAX_AGE_HOURS}h)`);
-
-      // 处理结果配额：Twitter 保留独立配额（无 Key 时为空，不影响其他源）
-      // 技术源数量较多，提高非 Twitter 来源的共享配额
-      let twitterProcessed = 0;
-      let otherProcessed = 0;
-      const TWITTER_QUOTA = 15;
-      const OTHER_QUOTA = 30;
-
-      for (const item of sortedResults) {
-        // 检查配额（按“实际处理条数”计，避免过滤后继续无限调用 AI）
-        if (item.source === 'twitter' && twitterProcessed >= TWITTER_QUOTA) continue;
-        if (item.source !== 'twitter' && otherProcessed >= OTHER_QUOTA) continue;
         try {
           // 检查是否已存在
           const existing = await prisma.hotspot.findFirst({
             where: {
-              url: item.url,
-              source: item.source
+              url: candidate.url,
+              source: candidate.sourceKey
             }
           });
 
@@ -147,60 +109,47 @@ export async function runHotspotCheck(io: Server): Promise<void> {
             continue;
           }
 
-          // 进入处理流程即消耗配额（已入库的条目除外）
-          if (item.source === 'twitter') twitterProcessed++;
-          else otherProcessed++;
+          // 进入 AI 分析即消耗配额
+          processed++;
+          aiCalls++;
 
-          // AI 分析（传入关键词和预匹配结果）
-          const fullText = item.title + '\n' + item.content;
-          const preMatch = preMatchKeyword(fullText, expandedKeywords);
+          const fullText = `${candidate.title}\n${candidate.content}`;
           const analysis = await analyzeContent(fullText, keyword.text, preMatch);
 
           // 只保存真实且相关的热点
           if (!analysis.isReal) {
-            console.log(`  ❌ Filtered fake/spam: ${item.title.slice(0, 30)}...`);
+            console.log(`  ❌ Filtered fake/spam: ${candidate.title.slice(0, 30)}...`);
             continue;
           }
 
           // 相关性阈值：50 分以下过滤
           if (analysis.relevance < 50) {
-            console.log(`  ⏭ Low relevance (${analysis.relevance}): ${item.title.slice(0, 30)}...`);
+            console.log(`  ⏭ Low relevance (${analysis.relevance}): ${candidate.title.slice(0, 30)}...`);
             continue;
           }
 
           // 额外规则：关键词未被提及且相关性不足 65 → 过滤
           if (!analysis.keywordMentioned && analysis.relevance < 65) {
-            console.log(`  ⏭ Keyword not mentioned & relevance < 65 (${analysis.relevance}): ${item.title.slice(0, 30)}...`);
+            console.log(`  ⏭ Keyword not mentioned & relevance < 65 (${analysis.relevance}): ${candidate.title.slice(0, 30)}...`);
             continue;
           }
 
           // 保存热点
           const hotspot = await prisma.hotspot.create({
             data: {
-              title: item.title,
-              content: item.content,
-              url: item.url,
-              source: item.source,
-              sourceId: item.sourceId || null,
+              title: candidate.title,
+              content: candidate.snippet,
+              url: candidate.url,
+              source: candidate.sourceKey,
+              sourceId: candidate.sourceId,
               isReal: analysis.isReal,
               relevance: analysis.relevance,
               relevanceReason: analysis.relevanceReason || null,
               keywordMentioned: analysis.keywordMentioned ?? null,
               importance: analysis.importance,
               summary: analysis.summary,
-              viewCount: item.viewCount || null,
-              likeCount: item.likeCount || null,
-              retweetCount: item.retweetCount || null,
-              replyCount: item.replyCount || null,
-              commentCount: item.commentCount || null,
-              quoteCount: item.quoteCount || null,
-              danmakuCount: item.danmakuCount || null,
-              authorName: item.author?.name || null,
-              authorUsername: item.author?.username || null,
-              authorAvatar: item.author?.avatar || null,
-              authorFollowers: item.author?.followers || null,
-              authorVerified: item.author?.verified ?? null,
-              publishedAt: item.publishedAt || null,
+              authorName: candidate.author || null,
+              publishedAt: candidate.publishedAt || null,
               keywordId: keyword.id
             },
             include: {
@@ -209,33 +158,16 @@ export async function runHotspotCheck(io: Server): Promise<void> {
           });
 
           newHotspotsCount++;
-          console.log(`  ✅ New hotspot [${item.source}]: ${hotspot.title.slice(0, 40)}... (${analysis.importance})`);
+          console.log(`  ✅ New hotspot [${candidate.sourceName}]: ${hotspot.title.slice(0, 40)}... (${analysis.importance})`);
 
-          // 创建通知
-          await prisma.notification.create({
-            data: {
-              type: 'hotspot',
-              title: `发现新热点: ${hotspot.title.slice(0, 50)}`,
-              content: analysis.summary || hotspot.content.slice(0, 100),
-              hotspotId: hotspot.id
-            }
-          });
-
-          // WebSocket 通知
+          // 实时推送到已订阅该关键词的客户端（仅刷新列表，不逐条弹通知）
           io.to(`keyword:${keyword.text}`).emit('hotspot:new', hotspot);
-          io.emit('notification', {
-            type: 'hotspot',
-            title: '发现新热点',
-            content: hotspot.title,
-            hotspotId: hotspot.id,
-            importance: hotspot.importance
-          });
 
           // 收集到本轮简报，扫描结束后统一发送
           digestItems.push({
             index: digestItems.length,
             keyword: keyword.text,
-            source: hotspot.source,
+            source: candidate.sourceName,
             importance: hotspot.importance,
             relevance: hotspot.relevance,
             title: hotspot.title,
@@ -250,7 +182,7 @@ export async function runHotspotCheck(io: Server): Promise<void> {
       }
 
       // 避免过快请求
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      await new Promise(resolve => setTimeout(resolve, 500));
 
     } catch (error) {
       console.error(`Error checking keyword "${keyword.text}":`, error);
@@ -272,6 +204,33 @@ export async function runHotspotCheck(io: Server): Promise<void> {
     } catch (error) {
       console.error('Failed to send scan digest email:', error);
     }
+  }
+
+  // 一轮扫描结束：只发一条通知（不再逐条通知）
+  if (newHotspotsCount > 0) {
+    const topTitles = digestItems.slice(0, 3).map(item => item.title);
+    const content = `本轮新增 ${newHotspotsCount} 条热点${topTitles.length ? `：${topTitles.join('；')}${newHotspotsCount > topTitles.length ? ' 等' : ''}` : ''}`;
+
+    try {
+      await prisma.notification.create({
+        data: {
+          type: 'hotspot',
+          title: `热点巡检完成：新增 ${newHotspotsCount} 条热点`,
+          content: content.slice(0, 500),
+        },
+      });
+
+      io.emit('notification', {
+        type: 'hotspot',
+        title: '热点巡检完成',
+        content,
+        count: newHotspotsCount,
+      });
+    } catch (error) {
+      console.error('Failed to create scan notification:', error);
+    }
+
+    io.emit('scan:complete', { count: newHotspotsCount });
   }
 
   console.log(`\n✨ Hotspot check completed. Found ${newHotspotsCount} new hotspots.`);

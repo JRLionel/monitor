@@ -7,6 +7,20 @@ import {
 import { cn } from '../lib/utils';
 import type { Keyword } from '../services/api';
 
+export interface SourceOption {
+  key: string;
+  name: string;
+}
+
+/** 独立「搜索」页仍使用旧 5 个技术源；未传 sources 时用它兜底。 */
+const LEGACY_SOURCE_OPTIONS: SourceOption[] = [
+  { key: 'twitter', name: 'Twitter' },
+  { key: 'hackernews', name: 'Hacker News' },
+  { key: 'juejin', name: '稀土掘金' },
+  { key: 'github', name: 'GitHub' },
+  { key: 'csdn', name: 'CSDN' },
+];
+
 export interface FilterState {
   source: string;
   importance: string;
@@ -31,6 +45,7 @@ interface FilterSortBarProps {
   filters: FilterState;
   onChange: (filters: FilterState) => void;
   keywords: Keyword[];
+  sources?: SourceOption[];
 }
 
 const SORT_OPTIONS = [
@@ -39,15 +54,6 @@ const SORT_OPTIONS = [
   { value: 'importance', label: '重要程度', icon: Flame },
   { value: 'relevance', label: '相关性', icon: Target },
   { value: 'hot', label: '热度综合', icon: TrendingUp },
-];
-
-const SOURCE_OPTIONS = [
-  { value: '', label: '全部来源' },
-  { value: 'twitter', label: 'Twitter' },
-  { value: 'hackernews', label: 'Hacker News' },
-  { value: 'juejin', label: '稀土掘金' },
-  { value: 'github', label: 'GitHub' },
-  { value: 'csdn', label: 'CSDN' },
 ];
 
 const IMPORTANCE_OPTIONS = [
@@ -92,12 +98,7 @@ function Dropdown({
     <div className="relative">
       <button
         onClick={() => setOpen(!open)}
-        className={cn(
-          "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap",
-          isActive
-            ? "bg-[#e9efff] text-[#1d4ed8] border border-[#c7d7fe]"
-            : "bg-white text-[#5c6f82] border border-[#dfe6ec] hover:border-[#c9d5df] hover:text-[#0b1726]"
-        )}
+        className={cn('btn btn-xs', isActive ? 'btn-soft' : 'btn-outline')}
       >
         <span>{isActive ? selected?.label : label}</span>
         <ChevronDown className={cn("w-3 h-3 transition-transform", open && "rotate-180")} />
@@ -118,12 +119,7 @@ function Dropdown({
                 <button
                   key={option.value}
                   onClick={() => { onChange(option.value); setOpen(false); }}
-                  className={cn(
-                    "w-full flex items-center gap-2 px-3 py-2 text-xs transition-colors text-left",
-                    value === option.value
-                      ? "bg-[#e9efff] text-[#1d4ed8]"
-                      : "text-[#5c6f82] hover:bg-[#f4f7fa] hover:text-[#0b1726]"
-                  )}
+                  className={cn('menu-item', value === option.value && 'is-active')}
                 >
                   {value === option.value && <Check className="w-3 h-3 shrink-0" />}
                   <span className={cn(option.color)}>{option.label}</span>
@@ -137,8 +133,17 @@ function Dropdown({
   );
 }
 
-export default function FilterSortBar({ filters, onChange, keywords }: FilterSortBarProps) {
+export default function FilterSortBar({ filters, onChange, keywords, sources }: FilterSortBarProps) {
   const [showFilters, setShowFilters] = useState(false);
+
+  const effectiveSources = sources ?? LEGACY_SOURCE_OPTIONS;
+  const sourceOptions = [
+    { value: '', label: '全部来源' },
+    ...effectiveSources.map(source => ({
+      value: source.key,
+      label: source.name,
+    })),
+  ];
 
   const activeFilterCount = [
     filters.source,
@@ -168,20 +173,15 @@ export default function FilterSortBar({ filters, onChange, keywords }: FilterSor
       {/* Main Bar: Sort + Filter Toggle */}
       <div className="flex items-center gap-2 flex-wrap">
         {/* Sort Selector */}
-        <div className="flex items-center gap-1 bg-white rounded-xl border border-[#dfe6ec] p-1">
-          <ArrowUpDown className="w-3.5 h-3.5 text-[#8a99a8] ml-2" />
+        <div className="seg-group seg-dark">
+          <ArrowUpDown className="ml-1 h-3.5 w-3.5 text-[#8a99a8]" />
           {SORT_OPTIONS.map((opt) => {
             const Icon = opt.icon;
             return (
               <button
                 key={opt.value}
                 onClick={() => update('sortBy', opt.value)}
-                className={cn(
-                  "flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap",
-                  filters.sortBy === opt.value
-                    ? "bg-[#0b1726] text-white shadow-sm"
-                    : "text-[#6f8194] hover:text-[#0b1726]"
-                )}
+                className={cn('seg', filters.sortBy === opt.value && 'is-active')}
               >
                 <Icon className="w-3 h-3" />
                 {opt.label}
@@ -194,18 +194,14 @@ export default function FilterSortBar({ filters, onChange, keywords }: FilterSor
         <button
           onClick={() => setShowFilters(!showFilters)}
           className={cn(
-            "flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition-all",
-            showFilters || activeFilterCount > 0
-              ? "bg-[#e9efff] text-[#1d4ed8] border border-[#c7d7fe]"
-              : "bg-white text-[#5c6f82] border border-[#dfe6ec] hover:border-[#c9d5df]"
+            'btn btn-outline btn-sm',
+            (showFilters || activeFilterCount > 0) && 'is-active'
           )}
         >
           <Filter className="w-3.5 h-3.5" />
           筛选
           {activeFilterCount > 0 && (
-            <span className="w-4 h-4 rounded-full bg-[#1d4ed8] text-[10px] text-white flex items-center justify-center font-bold">
-              {activeFilterCount}
-            </span>
+            <span className="btn-count">{activeFilterCount}</span>
           )}
         </button>
 
@@ -213,7 +209,7 @@ export default function FilterSortBar({ filters, onChange, keywords }: FilterSor
         {(activeFilterCount > 0 || hasNonDefaultSort) && (
           <button
             onClick={resetFilters}
-            className="flex items-center gap-1 px-2.5 py-2 rounded-xl text-xs text-[#6f8194] hover:text-[#0b1726] transition-colors"
+            className="btn btn-ghost btn-xs"
           >
             <RotateCcw className="w-3 h-3" />
             重置
@@ -225,7 +221,7 @@ export default function FilterSortBar({ filters, onChange, keywords }: FilterSor
           <div className="flex items-center gap-1.5 flex-wrap">
             {filters.source && (
               <FilterTag
-                label={SOURCE_OPTIONS.find(o => o.value === filters.source)?.label || filters.source}
+                label={sourceOptions.find(o => o.value === filters.source)?.label || filters.source}
                 onRemove={() => update('source', '')}
               />
             )}
@@ -267,7 +263,7 @@ export default function FilterSortBar({ filters, onChange, keywords }: FilterSor
             transition={{ duration: 0.2 }}
           >
             <div className="flex items-center gap-2 flex-wrap p-3 rounded-xl bg-white/70 border border-[#dfe6ec]">
-              <Dropdown label="来源" value={filters.source} options={SOURCE_OPTIONS} onChange={(v) => update('source', v)} />
+              <Dropdown label="来源" value={filters.source} options={sourceOptions} onChange={(v) => update('source', v)} />
               <Dropdown label="重要程度" value={filters.importance} options={IMPORTANCE_OPTIONS} onChange={(v) => update('importance', v)} />
               <Dropdown label="关键词" value={filters.keywordId} options={keywordOptions} onChange={(v) => update('keywordId', v)} />
               <Dropdown label="时间" value={filters.timeRange} options={TIME_RANGE_OPTIONS} onChange={(v) => update('timeRange', v)} />

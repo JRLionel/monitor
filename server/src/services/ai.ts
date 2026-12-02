@@ -307,7 +307,7 @@ const IMPORTANCE_WEIGHT: Record<string, number> = { urgent: 0, high: 1, medium: 
 const MAX_DIGEST_ITEMS = 60;
 const MAX_DIGEST_TOPICS = 5;
 
-const DIGEST_SYSTEM_PROMPT = `你是「热点雷达」的简报编辑。系统每隔一段时间扫描一批监控关键词，刚从多个来源（Twitter/X、Hacker News、掘金、GitHub、CSDN 等）采集到一批新热点。你的任务是把这批零散条目整理成一封可以直接发给订阅者的中文简报。
+const DIGEST_SYSTEM_PROMPT = `你是「热点雷达」的简报编辑。系统每隔一段时间扫描一批监控关键词，刚从多个来源（动态资讯信源、公众号订阅等）采集到一批新热点。你的任务是把这批零散条目整理成一封可以直接发给订阅者的中文简报。
 
 写作要求：
 1. 只基于给定条目，不臆测、不补充外部信息，不编造数字、时间、人物、引语。

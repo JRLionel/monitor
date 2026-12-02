@@ -221,9 +221,9 @@ export default function HotBoardPanel() {
           <button
             onClick={() => load(true)}
             disabled={loading}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl bg-orange-500/10 hover:bg-orange-500/20 disabled:opacity-50 text-orange-600 text-sm font-medium border border-orange-500/20 transition-all"
+            className="btn btn-outline"
           >
-            <RefreshCw className={cn('w-4 h-4', loading && 'animate-spin')} />
+            <RefreshCw className={cn('w-4 h-4 text-[#1d4ed8]', loading && 'animate-spin')} />
             {loading ? '刷新中' : '刷新'}
           </button>
         </div>
@@ -283,7 +283,7 @@ export default function HotBoardPanel() {
                       href={mention.url || undefined}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-[#eef2f6] hover:bg-[#e5ebf1] text-[#5c6f82] hover:text-[#0b1726] border border-[#e3e9ef] transition-colors"
+                      className="chip-action chip-action-sm"
                       title={mention.title}
                     >
                       {mention.label}
@@ -298,7 +298,7 @@ export default function HotBoardPanel() {
       )}
 
       {/* 平台筛选 */}
-      <div className="flex flex-wrap gap-2">
+      <div className="seg-group flex-wrap">
         {GROUP_META.map(({ key, label, icon: Icon }) => {
           const count = groupCounts[key];
           if (key !== 'all' && count === 0) return null;
@@ -309,16 +309,11 @@ export default function HotBoardPanel() {
                 setGroup(key);
                 setActiveBoardId(null);
               }}
-              className={cn(
-                'flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all',
-                group === key
-                  ? 'bg-[#e5ebf1] text-[#0b1726] border border-[#d7e0e8]'
-                  : 'text-slate-500 hover:text-[#33475b] hover:bg-[#eef2f6] border border-transparent'
-              )}
+              className={cn('seg', group === key && 'is-active')}
             >
               <Icon className="w-3.5 h-3.5" />
               {label}
-              <span className="text-slate-600">{count}</span>
+              <span className="text-[#a4b1bd]">{count}</span>
             </button>
           );
         })}
@@ -344,10 +339,8 @@ export default function HotBoardPanel() {
                         key={id}
                         onClick={() => selectBoard(id)}
                         className={cn(
-                          'flex shrink-0 items-center gap-2 rounded-xl px-3 py-2.5 text-left transition-all sm:w-full',
-                          active
-                            ? 'bg-[#0b1726] text-white'
-                            : 'text-[#42576b] hover:bg-[#f1f5f9]'
+                          'list-btn shrink-0 sm:w-full',
+                          active && 'is-active'
                         )}
                       >
                         <span className="whitespace-nowrap text-[13px] font-medium">{board.label}</span>

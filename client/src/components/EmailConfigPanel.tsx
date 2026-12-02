@@ -286,14 +286,14 @@ export default function EmailConfigPanel({ onToast }: EmailConfigPanelProps) {
             <button
               onClick={handleSendTest}
               disabled={isTesting}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#dfe6ec] text-xs text-[#33475b] hover:text-[#0b1726] hover:border-[#c9d5df] transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+              className="btn btn-outline btn-sm"
             >
               {isTesting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
               发送测试邮件
             </button>
             <button
               onClick={openCreateAccount}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium bg-blue-500/15 text-[#1d4ed8] border border-blue-500/25 hover:bg-blue-500/25 transition-all"
+              className="btn btn-primary btn-sm"
             >
               <Plus className="w-4 h-4" />
               新增账户
@@ -315,10 +315,8 @@ export default function EmailConfigPanel({ onToast }: EmailConfigPanelProps) {
               key={account.id}
               onClick={() => handleActivateAccount(account)}
               className={cn(
-                'group relative text-left p-4 rounded-xl border transition-all',
-                account.isActive
-                  ? 'bg-[#eef3f8] border-blue-500/30'
-                  : 'bg-white border-[#edf1f5] hover:border-[#d3dde6]'
+                'select-card group relative text-left p-4',
+                account.isActive && 'is-active'
               )}
             >
               <div className="flex items-start justify-between gap-2">
@@ -355,7 +353,7 @@ export default function EmailConfigPanel({ onToast }: EmailConfigPanelProps) {
                         openEditAccount(account);
                       }
                     }}
-                    className="p-1.5 rounded-lg text-slate-500 hover:text-[#1d4ed8] hover:bg-blue-500/10 transition-all"
+                    className="icon-btn-ghost"
                   >
                     <Pencil className="w-3.5 h-3.5" />
                   </span>
@@ -372,7 +370,7 @@ export default function EmailConfigPanel({ onToast }: EmailConfigPanelProps) {
                         setDeleteTarget({ type: 'account', id: account.id, label: account.name });
                       }
                     }}
-                    className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-500/10 transition-all"
+                    className="icon-btn-ghost is-danger"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </span>
@@ -407,7 +405,7 @@ export default function EmailConfigPanel({ onToast }: EmailConfigPanelProps) {
           </div>
           <button
             onClick={openCreateRecipient}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium bg-violet-500/15 text-violet-400 border border-violet-500/25 hover:bg-violet-500/25 transition-all"
+            className="btn btn-primary btn-sm"
           >
             <Plus className="w-4 h-4" />
             添加收件邮箱
@@ -431,18 +429,9 @@ export default function EmailConfigPanel({ onToast }: EmailConfigPanelProps) {
                 {/* 启用开关 */}
                 <button
                   onClick={() => handleToggleRecipient(recipient)}
-                  className={cn(
-                    'w-11 h-6 rounded-full transition-all relative shrink-0',
-                    recipient.isEnabled ? 'bg-blue-500' : 'bg-slate-700'
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-all',
-                      recipient.isEnabled ? 'left-6' : 'left-1'
-                    )}
-                  />
-                </button>
+                  className={cn('toggle-switch', recipient.isEnabled && 'is-on')}
+                  aria-label={recipient.isEnabled ? '停用收件邮箱' : '启用收件邮箱'}
+                />
                 <div className="min-w-0">
                   <p className="text-sm text-[#0b1726] truncate">{recipient.address}</p>
                   {recipient.name && (
@@ -453,13 +442,15 @@ export default function EmailConfigPanel({ onToast }: EmailConfigPanelProps) {
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   onClick={() => openEditRecipient(recipient)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-[#1d4ed8] hover:bg-blue-500/10 transition-all"
+                  className="icon-btn-ghost"
+                  aria-label="编辑收件邮箱"
                 >
                   <Pencil className="w-3.5 h-3.5" />
                 </button>
                 <button
                   onClick={() => setDeleteTarget({ type: 'recipient', id: recipient.id, label: recipient.address })}
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-red-500/10 transition-all"
+                  className="icon-btn-ghost is-danger"
+                  aria-label="删除收件邮箱"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -493,7 +484,7 @@ export default function EmailConfigPanel({ onToast }: EmailConfigPanelProps) {
               </h3>
               <button
                 onClick={() => setShowAccountModal(false)}
-                className="p-1.5 rounded-lg text-slate-500 hover:text-[#0b1726] hover:bg-[#eef2f6] transition-all"
+                className="icon-btn-ghost"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -567,7 +558,7 @@ export default function EmailConfigPanel({ onToast }: EmailConfigPanelProps) {
                 <button
                   type="button"
                   onClick={() => setShowPassword(v => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-[#33475b] transition-colors"
+                  className="icon-btn-ghost absolute right-1.5 top-1/2 -translate-y-1/2"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -577,14 +568,14 @@ export default function EmailConfigPanel({ onToast }: EmailConfigPanelProps) {
             <div className="flex justify-end gap-2 pt-2">
               <button
                 onClick={() => setShowAccountModal(false)}
-                className="px-4 py-2 rounded-xl text-sm text-[#5c6f82] hover:text-[#0b1726] border border-[#dfe6ec] hover:border-[#c9d5df] transition-all"
+                className="btn btn-ghost"
               >
                 取消
               </button>
               <button
                 onClick={handleSaveAccount}
                 disabled={isSavingAccount}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium bg-blue-500/15 text-[#1d4ed8] border border-blue-500/25 hover:bg-blue-500/25 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                className="btn btn-primary btn-sm"
               >
                 {isSavingAccount && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {isSavingAccount ? '保存中' : '保存'}
@@ -610,7 +601,7 @@ export default function EmailConfigPanel({ onToast }: EmailConfigPanelProps) {
               </h3>
               <button
                 onClick={() => setShowRecipientModal(false)}
-                className="p-1.5 rounded-lg text-slate-500 hover:text-[#0b1726] hover:bg-[#eef2f6] transition-all"
+                className="icon-btn-ghost"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -639,14 +630,14 @@ export default function EmailConfigPanel({ onToast }: EmailConfigPanelProps) {
             <div className="flex justify-end gap-2 pt-2">
               <button
                 onClick={() => setShowRecipientModal(false)}
-                className="px-4 py-2 rounded-xl text-sm text-[#5c6f82] hover:text-[#0b1726] border border-[#dfe6ec] hover:border-[#c9d5df] transition-all"
+                className="btn btn-ghost"
               >
                 取消
               </button>
               <button
                 onClick={handleSaveRecipient}
                 disabled={isSavingRecipient}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium bg-violet-500/15 text-violet-400 border border-violet-500/25 hover:bg-violet-500/25 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                className="btn btn-primary btn-sm"
               >
                 {isSavingRecipient && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {isSavingRecipient ? '保存中' : '保存'}
@@ -682,13 +673,13 @@ export default function EmailConfigPanel({ onToast }: EmailConfigPanelProps) {
             <div className="flex justify-end gap-2 mt-5">
               <button
                 onClick={() => setDeleteTarget(null)}
-                className="px-4 py-2 rounded-xl text-sm text-[#5c6f82] hover:text-[#0b1726] border border-[#dfe6ec] hover:border-[#c9d5df] transition-all"
+                className="btn btn-ghost"
               >
                 取消
               </button>
               <button
                 onClick={handleConfirmDelete}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-medium bg-red-500/15 text-red-600 border border-red-500/25 hover:bg-red-500/25 transition-all"
+                className="btn btn-danger btn-sm"
               >
                 <Check className="w-3.5 h-3.5" />
                 删除

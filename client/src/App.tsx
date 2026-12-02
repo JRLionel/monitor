@@ -7,23 +7,28 @@ import {
   ChevronLeft, ChevronRight,
   MessageCircle, Repeat2, Quote, User, Shield, ShieldAlert,
   ChevronDown, ChevronUp, ChevronsUpDown, ThermometerSun, FileText,
-  Settings as SettingsIcon, Database, Mail, Rss, Github, Newspaper
+  Settings as SettingsIcon, Database, Mail, Rss, Github, Newspaper, Sparkles, List
 } from 'lucide-react';
 import { 
-  keywordsApi, hotspotsApi, notificationsApi, sourcesApi, triggerHotspotCheck,
+  keywordsApi, hotspotsApi, notificationsApi, triggerHotspotCheck,
   type Keyword, type Hotspot, type Stats, type Notification,
-  type CheckSchedule, type SourceStatusSnapshot
+  type CheckSchedule
 } from './services/api';
-import { onNewHotspot, onNotification, onSourceStatus, subscribeToKeywords } from './services/socket';
+import { onNewHotspot, onNotification, onScanComplete, subscribeToKeywords } from './services/socket';
 import { cn } from './lib/utils';
 import FilterSortBar, { defaultFilterState, type FilterState } from './components/FilterSortBar';
-import SettingsPanel from './components/SettingsPanel';
+import SystemSettings from './components/system/SystemSettings';
 import EmailConfigPanel from './components/EmailConfigPanel';
 import HotBoardPanel from './components/HotBoard';
 import WechatSubscriptionsPanel from './components/WechatSubscriptions';
 import KeywordsModal from './components/KeywordsModal';
 import SourcesModal from './components/SourcesModal';
 import ScheduleModal from './components/ScheduleModal';
+import MCPTestDialog from './components/MCPTestDialog';
+import SelectedFeed from './components/news/SelectedFeed';
+import AllFeed from './components/news/AllFeed';
+import HotRanking from './components/news/HotRanking';
+import DailyReport from './components/news/DailyReport';
 import { formatScheduleLabel } from './utils/schedule';
 import { sortHotspots, calcHotScore, hotScoreToDisplay } from './utils/sortHotspots';
 import { relativeTime, formatDateTime } from './utils/relativeTime';
@@ -41,13 +46,19 @@ const SEARCH_HISTORY_KEY = 'hotpulse:search-history';
 const MAX_SEARCH_HISTORY = 12;
 
 const NAV_ITEMS = [
+  { key: 'selected', label: '精选', en: 'SELECTED', icon: Sparkles },
+  { key: 'all', label: '全部动态', en: 'ALL', icon: List },
+  { key: 'hotrank', label: 'AI热点榜', en: 'HOT', icon: Flame },
+  { key: 'daily', label: 'AI日报', en: 'DAILY', icon: Newspaper },
   { key: 'dashboard', label: '热点雷达', en: 'RADAR', icon: Activity },
   { key: 'hotboard', label: '全网热榜', en: 'BOARDS', icon: Flame },
   { key: 'wechat', label: '公众号订阅', en: 'WECHAT', icon: Rss },
   { key: 'search', label: '搜索', en: 'SEARCH', icon: Search },
-  { key: 'settings', label: '模型服务', en: 'MODELS', icon: SettingsIcon },
+  { key: 'settings', label: '系统设置', en: 'SETTINGS', icon: SettingsIcon },
   { key: 'email', label: '邮件通知', en: 'MAIL', icon: Mail },
 ] as const;
+
+type ActiveTab = (typeof NAV_ITEMS)[number]['key'];
 
 function loadSearchHistory(): string[] {
   try {
@@ -67,7 +78,6 @@ function App() {
   const [keywords, setKeywords] = useState<Keyword[]>([]);
   const [hotspots, setHotspots] = useState<Hotspot[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
-  const [sourceStatus, setSourceStatus] = useState<SourceStatusSnapshot | null>(null);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   
@@ -78,9 +88,10 @@ function App() {
   const [showKeywords, setShowKeywords] = useState(false);
   const [showSources, setShowSources] = useState(false);
   const [showPatrolSchedule, setShowPatrolSchedule] = useState(false);
+  const [showMcpTest, setShowMcpTest] = useState(false);
   const [patrolSchedule, setPatrolSchedule] = useState<CheckSchedule | null>(null);
   const [patrolLoading, setPatrolLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'hotboard' | 'wechat' | 'search' | 'settings' | 'email'>('dashboard');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('selected');
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [dashboardFilters, setDashboardFilters] = useState<FilterState>({ ...defaultFilterState });
   const [searchFilters, setSearchFilters] = useState<FilterState>({ ...defaultFilterState });
@@ -173,8 +184,13 @@ function App() {
   // WebSocket 事件
   useEffect(() => {
     const unsubHotspot = onNewHotspot((hotspot) => {
+      // 扫描过程中实时追加到列表，但不逐条弹通知
       setHotspots(prev => [hotspot as Hotspot, ...prev.slice(0, 19)]);
-      showToast('发现新热点: ' + hotspot.title.slice(0, 30), 'success');
+    });
+
+    const unsubScanComplete = onScanComplete(({ count }) => {
+      // 一轮扫描完成后再统一提示并刷新
+      showToast(`本轮巡检完成，新增 ${count} 条热点`, 'success');
       loadData();
     });
 
@@ -182,14 +198,10 @@ function App() {
       setUnreadCount(prev => prev + 1);
     });
 
-    const unsubSourceStatus = onSourceStatus(setSourceStatus);
-
-    sourcesApi.getStatus().then(setSourceStatus).catch(() => {});
-
     return () => {
       unsubHotspot();
+      unsubScanComplete();
       unsubNotif();
-      unsubSourceStatus();
     };
   }, [loadData]);
 
@@ -218,7 +230,7 @@ function App() {
       await keywordsApi.delete(id);
       setKeywords(prev => prev.filter(k => k.id !== id));
       showToast('关键词已删除', 'success');
-    } catch (error) {
+    } catch {
       showToast('删除失败', 'error');
     }
   };
@@ -489,6 +501,8 @@ function App() {
   };
 
   const getSourceIcon = (source: string) => {
+    if (source.startsWith('wechat:')) return <Rss className="w-4 h-4" />;
+    if (source.startsWith('news:')) return <Newspaper className="w-4 h-4" />;
     switch (source) {
       case 'twitter': return <Twitter className="w-4 h-4" />;
       case 'juejin': return <FileText className="w-4 h-4" />;
@@ -500,6 +514,8 @@ function App() {
   };
 
   const getSourceLabel = (source: string) => {
+    const dynamicName = stats?.sources?.find(item => item.key === source)?.name;
+    if (dynamicName) return dynamicName;
     const labels: Record<string, string> = {
       twitter: 'Twitter',
       hackernews: 'Hacker News',
@@ -512,26 +528,10 @@ function App() {
 
   const renderHeaderActions = () => (
     <div className="flex items-center gap-2.5">
-      <motion.button
-        onClick={handleManualCheck}
-        disabled={isChecking}
-        whileHover={{ y: -1 }}
-        whileTap={{ scale: 0.98 }}
-        className={cn(
-          'flex items-center gap-2 rounded-xl px-4 py-2.5 text-[13px] font-medium transition-all',
-          isChecking
-            ? 'bg-[#e9efff] text-[#1d4ed8] cursor-wait'
-            : 'bg-[#0b1726] text-white shadow-[0_16px_32px_-20px_rgba(11,23,38,0.9)] hover:bg-[#16283c]'
-        )}
-      >
-        <RefreshCw className={cn('h-4 w-4', isChecking && 'animate-spin')} />
-        {isChecking ? '扫描中' : '立即扫描'}
-      </motion.button>
-
       <div className="relative">
         <button
           onClick={() => setShowNotifications(!showNotifications)}
-          className="relative rounded-xl border border-[#dfe6ec] bg-white p-2.5 text-[#5f7183] transition-all hover:border-[#c9d5df] hover:text-[#0b1726]"
+          className={cn('icon-btn', showNotifications && 'is-active')}
           aria-label="通知"
         >
           <Bell className="h-5 w-5" />
@@ -553,7 +553,7 @@ function App() {
               <div className="flex items-center justify-between border-b border-[#edf1f5] p-4">
                 <h3 className="text-sm font-semibold text-[#0b1726]">通知</h3>
                 {unreadCount > 0 && (
-                  <button onClick={handleMarkAllRead} className="text-xs text-[#1d4ed8] hover:text-blue-700">
+                  <button onClick={handleMarkAllRead} className="btn btn-ghost btn-xs">
                     全部已读
                   </button>
                 )}
@@ -623,7 +623,6 @@ function App() {
       {showSources && (
         <SourcesModal
           stats={stats}
-          sourceStatus={sourceStatus}
           onClose={() => setShowSources(false)}
         />
       )}
@@ -643,6 +642,8 @@ function App() {
           onError={message => showToast(message, 'error')}
         />
       )}
+
+      {showMcpTest && <MCPTestDialog onClose={() => setShowMcpTest(false)} />}
 
       {/* Sidebar — desktop */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[236px] flex-col border-r border-[#dfe6ec] bg-white/75 backdrop-blur-2xl lg:flex">
@@ -664,12 +665,7 @@ function App() {
               <button
                 key={key}
                 onClick={() => setActiveTab(key)}
-                className={cn(
-                  'group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-all',
-                  activeTab === key
-                    ? 'bg-[#0b1726] text-white shadow-[0_16px_30px_-22px_rgba(11,23,38,0.9)]'
-                    : 'text-[#42576b] hover:bg-white hover:text-[#0b1726]'
-                )}
+                className={cn('nav-item group', activeTab === key && 'is-active')}
               >
                 <span className={cn('font-mono-tech text-[10px] tracking-widest', activeTab === key ? 'text-white/45' : 'text-[#a4b1bd]')}>
                   {String(index + 1).padStart(2, '0')}
@@ -728,23 +724,36 @@ function App() {
           </div>
 
           {/* Mobile nav */}
-          <div className="mb-6 flex flex-wrap gap-2 lg:hidden">
+          <div className="mb-6 flex gap-2 overflow-x-auto pb-1 lg:hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {NAV_ITEMS.map(({ key, label, icon: Icon }) => (
               <button
                 key={key}
                 onClick={() => setActiveTab(key)}
-                className={cn(
-                  'flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs font-medium transition-all',
-                  activeTab === key
-                    ? 'border-[#0b1726] bg-[#0b1726] text-white'
-                    : 'border-[#dfe6ec] bg-white/70 text-[#5f7183] backdrop-blur'
-                )}
+                className={cn('nav-chip', activeTab === key && 'is-active')}
               >
                 <Icon className="h-3.5 w-3.5" />
                 {label}
               </button>
             ))}
           </div>
+
+        {/* 精选 Tab（AI 资讯首页） */}
+        {activeTab === 'selected' && (
+          <SelectedFeed
+            onOpenHot={() => setActiveTab('hotrank')}
+            onOpenAll={() => setActiveTab('all')}
+            onToast={showToast}
+          />
+        )}
+
+        {/* 全部 AI 动态 Tab */}
+        {activeTab === 'all' && <AllFeed onToast={showToast} />}
+
+        {/* 热点榜 Tab */}
+        {activeTab === 'hotrank' && <HotRanking onToast={showToast} />}
+
+        {/* AI 日报 Tab */}
+        {activeTab === 'daily' && <DailyReport onToast={showToast} />}
 
         {/* 全网热榜 Tab */}
         {activeTab === 'hotboard' && (
@@ -768,43 +777,47 @@ function App() {
                     实时情报总览
                   </h1>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="toolbar">
+                  <motion.button
+                    onClick={handleManualCheck}
+                    disabled={isChecking}
+                    title="立即扫描所有数据来源"
+                    className={cn('btn', isChecking ? 'btn-soft cursor-wait' : 'btn-primary')}
+                  >
+                    <RefreshCw className={cn('h-4 w-4', isChecking && 'animate-spin')} />
+                    {isChecking ? '扫描中' : '立即扫描'}
+                  </motion.button>
                   <motion.button
                     onClick={openPatrolSchedule}
                     disabled={patrolLoading}
-                    whileHover={{ y: -1 }}
-                    whileTap={{ scale: 0.98 }}
                     title="设置热点巡检时间"
-                    className="flex items-center gap-2 rounded-xl border border-[#dfe6ec] bg-white px-4 py-2.5 text-[13px] font-medium text-[#0b1726] shadow-[0_16px_32px_-26px_rgba(11,23,38,0.45)] transition-all hover:border-[#c9d5df] disabled:opacity-50"
+                    className="btn btn-outline"
                   >
                     <Clock className="h-4 w-4 text-[#1d4ed8]" />
                     {formatScheduleLabel(patrolSchedule, '巡检设置')}
                   </motion.button>
+                  <span className="toolbar-divider hidden sm:block" />
                   <motion.button
                     onClick={() => setShowSources(true)}
-                    whileHover={{ y: -1 }}
-                    whileTap={{ scale: 0.98 }}
-                    className="flex items-center gap-2 rounded-xl border border-[#dfe6ec] bg-white px-4 py-2.5 text-[13px] font-medium text-[#0b1726] shadow-[0_16px_32px_-26px_rgba(11,23,38,0.45)] transition-all hover:border-[#c9d5df]"
+                    className="btn btn-outline"
                   >
                     <Database className="h-4 w-4 text-[#1d4ed8]" />
                     数据来源
                   </motion.button>
                   <motion.button
                     onClick={() => setShowKeywords(true)}
-                    whileHover={{ y: -1 }}
-                    whileTap={{ scale: 0.98 }}
-                    className="flex items-center gap-2 rounded-xl border border-[#dfe6ec] bg-white px-4 py-2.5 text-[13px] font-medium text-[#0b1726] shadow-[0_16px_32px_-26px_rgba(11,23,38,0.45)] transition-all hover:border-[#c9d5df]"
+                    className="btn btn-outline"
                   >
                     <Target className="h-4 w-4 text-[#1d4ed8]" />
                     监控词
-                    <span className="rounded-full bg-[#eef2f6] px-2 py-0.5 text-[11px] tabular-nums text-[#5c6f82]">
+                    <span className="btn-count">
                       {keywords.filter(k => k.isActive).length}/{keywords.length}
                     </span>
                   </motion.button>
                 </div>
               </div>
               <p className="mt-3 max-w-xl text-xs leading-relaxed text-[#8a99a8]">
-                所有来源{patrolLabel}巡检一次，经 AI 去重、相关性评分与跨源聚类后进入下方信息流。
+                今日动态与公众号条目{patrolLabel}巡检一次，经关键词匹配、AI 去重与相关性评分后进入下方信息流。
               </p>
             </div>
 
@@ -879,6 +892,7 @@ function App() {
                   filters={dashboardFilters}
                   onChange={handleDashboardFilterChange}
                   keywords={keywords}
+                  sources={stats?.sources ?? []}
                 />
               </div>
               
@@ -920,7 +934,7 @@ function App() {
                       {hotspots.some(h => h.relevanceReason) && (
                         <button
                           onClick={() => toggleAllReasons(hotspots)}
-                          className="flex items-center gap-1.5 text-xs text-[#6f8194] hover:text-[#1d4ed8] transition-colors px-2.5 py-2 rounded-lg hover:bg-[#eef2f6]"
+                          className="btn btn-ghost btn-xs"
                         >
                           <ChevronsUpDown className="w-3.5 h-3.5" />
                           {allReasonsExpanded ? '折叠所有理由' : '展开所有理由'}
@@ -929,7 +943,7 @@ function App() {
                       <button
                         onClick={handleBatchDeleteHotspots}
                         disabled={selectedHotspotIds.size === 0 || isBatchDeleting}
-                        className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                        className="btn btn-danger btn-xs"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                         {isBatchDeleting
@@ -1123,7 +1137,7 @@ function App() {
                             <div className="mt-2">
                               <button
                                 onClick={() => toggleReason(hotspot.id)}
-                                className="flex items-center gap-1 text-[11px] text-[#1d4ed8]/70 hover:text-[#1d4ed8] transition-colors"
+                                className="text-btn is-accent"
                               >
                                 {expandedReasons.has(hotspot.id) ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                                 AI 分析理由
@@ -1150,7 +1164,7 @@ function App() {
                             <div className="mt-2">
                               <button
                                 onClick={() => toggleContent(hotspot.id)}
-                                className="flex items-center gap-1 text-[11px] text-[#6f8194] hover:text-[#33475b] transition-colors"
+                                className="text-btn"
                               >
                                 {expandedContents.has(hotspot.id) ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                                 <FileText className="w-3 h-3" />
@@ -1181,14 +1195,14 @@ function App() {
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={(e) => e.stopPropagation()}
-                            className="p-2.5 rounded-xl bg-[#eef2f6] hover:bg-blue-500/20 text-[#6f8194] hover:text-[#1d4ed8] transition-all"
+                            className="icon-btn icon-btn-sm"
                             title="查看原文"
                           >
                             <ExternalLink className="w-4 h-4" />
                           </a>
                           <button
                             onClick={() => handleDeleteHotspot(hotspot.id)}
-                            className="p-2.5 rounded-xl bg-[#eef2f6] hover:bg-red-500/20 text-[#6f8194] hover:text-red-600 transition-all"
+                            className="icon-btn icon-btn-sm is-danger"
                             title="删除这条热点"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -1207,7 +1221,7 @@ function App() {
                   <button
                     onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
                     disabled={currentPage <= 1}
-                    className="p-2 rounded-xl bg-[#eef2f6] border border-[#d7e0e8] text-[#5c6f82] hover:text-[#0b1726] hover:border-[#c9d5df] transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+                    className="icon-btn icon-btn-sm"
                   >
                     <ChevronLeft className="w-4 h-4" />
                   </button>
@@ -1227,12 +1241,7 @@ function App() {
                         <button
                           key={page}
                           onClick={() => setCurrentPage(page)}
-                          className={cn(
-                            "w-8 h-8 rounded-lg text-xs font-medium transition-all",
-                            currentPage === page
-                              ? "bg-[#0b1726] text-white border border-[#0b1726]"
-                              : "text-[#6f8194] hover:text-[#0b1726] hover:bg-[#eef2f6]"
-                          )}
+                          className={cn('page-btn', currentPage === page && 'is-active')}
                         >
                           {page}
                         </button>
@@ -1242,7 +1251,7 @@ function App() {
                   <button
                     onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
                     disabled={currentPage >= totalPages}
-                    className="p-2 rounded-xl bg-[#eef2f6] border border-[#d7e0e8] text-[#5c6f82] hover:text-[#0b1726] hover:border-[#c9d5df] transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+                    className="icon-btn icon-btn-sm"
                   >
                     <ChevronRight className="w-4 h-4" />
                   </button>
@@ -1258,9 +1267,19 @@ function App() {
         {/* Search Tab */}
         {activeTab === 'search' && (
           <div className="space-y-6">
-            <div>
-              <p className="tech-label">Search / 全网搜索</p>
-              <h1 className="font-display mt-2 text-[30px] leading-none tracking-tight text-[#0b1726]">搜索情报</h1>
+            <div className="flex items-end justify-between gap-4">
+              <div>
+                <p className="tech-label">Search / 全网搜索</p>
+                <h1 className="font-display mt-2 text-[30px] leading-none tracking-tight text-[#0b1726]">搜索情报</h1>
+              </div>
+              <motion.button
+                type="button"
+                onClick={() => setShowMcpTest(true)}
+                className="btn btn-outline"
+              >
+                <Sparkles className="w-4 h-4" />
+                MCP 联网搜索测试
+              </motion.button>
             </div>
 
             {/* Search Form */}
@@ -1279,9 +1298,7 @@ function App() {
                 <motion.button 
                   type="submit" 
                   disabled={isLoading}
-                  whileHover={{ scale: 1.02 }}
-                  whileTap={{ scale: 0.98 }}
-                  className="px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 text-white font-medium flex items-center gap-2 shadow-lg shadow-blue-500/25 disabled:opacity-50"
+                  className="btn btn-accent btn-lg"
                 >
                   {isLoading ? (
                     <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -1304,7 +1321,7 @@ function App() {
                   {searchHistory.length > 0 && (
                     <button
                       onClick={clearSearchHistory}
-                      className="text-xs text-[#6f8194] hover:text-red-600 transition-colors"
+                      className="text-btn is-danger"
                     >
                       清空记录
                     </button>
@@ -1321,7 +1338,7 @@ function App() {
                         key={term}
                         type="button"
                         onClick={() => runSearch(term)}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#eef2f6] hover:bg-blue-500/10 text-sm text-[#5c6f82] hover:text-[#1d4ed8] border border-[#e3e9ef] hover:border-blue-500/20 transition-all"
+                        className="chip-action"
                       >
                         <Clock className="w-3.5 h-3.5" />
                         {term}
@@ -1344,7 +1361,7 @@ function App() {
                   </div>
                   <button
                     onClick={() => setSearchResults([])}
-                    className="text-xs text-[#6f8194] hover:text-[#33475b] transition-colors"
+                    className="btn btn-ghost btn-xs"
                   >
                     返回搜索记录
                   </button>
@@ -1449,7 +1466,7 @@ function App() {
                       href={hotspot.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="shrink-0 px-4 py-2 rounded-xl bg-blue-500/10 hover:bg-blue-500/20 text-[#1d4ed8] text-sm font-medium transition-all"
+                      className="btn btn-soft btn-sm shrink-0"
                     >
                       查看
                     </a>
@@ -1463,16 +1480,8 @@ function App() {
           </div>
         )}
 
-        {/* 模型服务 Tab */}
-        {activeTab === 'settings' && (
-          <div className="space-y-6">
-            <div>
-              <p className="tech-label">Models / 模型服务</p>
-              <h1 className="font-display mt-2 text-[30px] leading-none tracking-tight text-[#0b1726]">AI 能力配置</h1>
-            </div>
-            <SettingsPanel onToast={showToast} />
-          </div>
-        )}
+        {/* 系统设置 Tab（信源配置 / 模型服务） */}
+        {activeTab === 'settings' && <SystemSettings onToast={showToast} />}
 
         {/* 邮件通知 Tab */}
         {activeTab === 'email' && (

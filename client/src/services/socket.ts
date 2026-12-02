@@ -62,6 +62,11 @@ export interface NotificationEvent {
   content: string;
   hotspotId?: string;
   importance?: string;
+  count?: number;
+}
+
+export interface ScanCompleteEvent {
+  count: number;
 }
 
 export function onNewHotspot(callback: (hotspot: HotspotEvent) => void): () => void {
@@ -74,6 +79,13 @@ export function onNotification(callback: (notification: NotificationEvent) => vo
   const s = getSocket();
   s.on('notification', callback);
   return () => s.off('notification', callback);
+}
+
+/** 一轮热点巡检完成（每轮只触发一次，用于替代逐条热点通知）。 */
+export function onScanComplete(callback: (event: ScanCompleteEvent) => void): () => void {
+  const s = getSocket();
+  s.on('scan:complete', callback);
+  return () => s.off('scan:complete', callback);
 }
 
 export function onSourceStatus(callback: (status: SourceStatusSnapshot) => void): () => void {

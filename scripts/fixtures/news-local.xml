@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Fixture Local Articles</title>
+    <link>http://127.0.0.1:8791/</link>
+    <description>Items whose original pages are served by the local fixture server (for report verification)</description>
+    <item>
+      <title>Fixture verification article A - 5.5 and 40%</title>
+      <link>http://127.0.0.1:8791/post-verified</link>
+      <description>Local fixture article whose page matches its title, date and key numbers.</description>
+      <pubDate>Tue, 02 Dec 2026 01:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Fixture verification article B - 40%</title>
+      <link>http://127.0.0.1:8791/post-date-drift</link>
+      <description>Local fixture article whose page date is 30 days earlier (should be partial).</description>
+      <pubDate>Tue, 02 Dec 2026 01:10:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

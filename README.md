@@ -1,6 +1,7 @@
 # HotPulse · AI 热点监控工具
 
 > 输入关键词，让 AI 从全网 8+ 信息源自动抓取、甄别、分析热点，并通过 WebSocket 实时推送到浏览器、通过邮件提醒重要情报。
+> 同时内置 AI 资讯订阅通道：35 个公开 AI 资讯 RSS（示范 18 + 扩充 17）自动采集，自动判定精选、聚合成热点榜、每天出 AI 日报。
 
 一个前后端分离的 AI 实战项目：后端基于 Express 5 + Prisma，前端基于 React 19 + Vite，可自由切换 DeepSeek / 小米 MiMo / OpenCode Go 接入大模型完成真假识别与相关性分析，并把整套监控能力封装为可复用的 Agent Skills 技能包。
 
@@ -33,7 +34,21 @@
 
 ---
 
-## 二、六大功能模块
+## 二、七大功能模块
+
+### ✨ 0. AI 资讯四页（精选 / 全部动态 / 热点榜 / AI 日报）· 2026-12 新增
+
+| 页面 | 能力 |
+|------|------|
+| ⭐ AI 精选 | 订阅 35 个公开 AI 资讯 RSS（OpenAI、Google DeepMind、Google AI Blog、Qwen、IT之家、36氪、HN 等，**无需 Key**），AI 判定后按信源分级门槛（T1 60 / T1.5 65 / T2 76）入选；统计条 + 热点横条 + 按天时间线；页内「信源」面板可启停源、单源立即抓取、新增 RSS、删除，并常驻健康摘要 |
+| ⭐ 全部 AI 动态 | 全部已判定资讯的时间线，支持标题摘要搜索、信源过滤、最新/分数排序、分页；与精选共用分类标签栏 |
+| ⭐ 热点榜 | 跨源同题聚合为事件：字面快路径 + 粗召回 + AI 同题复核（低置信度需独立专名证据），按"独立来源数"加权热度排序（24h 半衰）；暂无事件时降级展示单条热门，不空白 |
+| ⭐ AI 日报 | 每天 09:00（北京时间）自动成刊：概览 + 头条 + 条目（发生了什么/为什么值得看/来源）+ 关注线索，可往期切换、立即生成、邮件重发；条目带原文核验徽标（已核验/部分核验/未核验） |
+
+> 分类标签栏（全部 / 一手 / 模型 / 产品 / 行业 / 论文 / 教程 / 观点）与 AIHOT 对齐：一手 = T1 官方信源（信源属性），其余 6 类由 AI 结构化判定输出 `category` 后按定义归类；同一时刻只能选一个。
+>
+> 数据链路：RSS 采集 → URL 归一化判重 → **旧文归档（发现时已发布 >48h 不展示、不判定）** → AI 判定（中文标题/摘要/推荐理由/分类/0-100 分）→ 分级门槛 → 事件聚类 → 日报成刊。
+> **AI 判定需要一个大模型 Key**（DeepSeek / 小米 MiMo / OpenCode Go 任一，页面「系统设置 → 模型服务」可直接配置）；未配置时条目保持待判定、不会丢失。判定有积压时每分钟推进一批（默认 120 条/批、每日 300 条上限，可用 `NEWS_ANALYZE_PER_RUN` / `NEWS_ANALYZE_DAILY_LIMIT` 调整）。
 
 ### 🗝️ 1. 关键词管理
 | 能力 | 说明 |
@@ -97,7 +112,7 @@
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │  浏览器  React 19 SPA（HotPulse）                             │
-│  • 热点雷达 / 监控词 / 全网搜索 三个视图                        │
+│  • 精选/全部动态/热点榜/AI日报 + 雷达/热榜/公众号/搜索/模型/邮件 │
 │  • Tailwind CSS + Framer Motion + Aceternity 风格组件          │
 │  • api.ts（REST） · socket.ts（WebSocket）                    │
 └───────────────┬─────────────────────────┬─────────────────────┘
@@ -159,12 +174,12 @@
 | 层级 | 技术 | 说明 |
 |------|------|------|
 | 前端 | React 19 + Vite 7 + TypeScript 5.9 | SPA，Vite 代理 REST 与 WebSocket |
-| UI | Tailwind CSS 4 + Framer Motion + Lucide | 深色科技风，Aceternity 风格背景组件 |
+| UI | Tailwind CSS 4 + Framer Motion + Lucide | 浅色 Signal Lab 设计系统（纸感网格底 + 电蓝 accent） |
 | 后端 | Express 5 + TypeScript（tsx） | REST API + Socket.io 服务 |
 | AI | 多厂商 Provider（OpenAI 兼容 HTTP） | 查询扩展、内容分析；支持 DeepSeek / 小米 MiMo / OpenCode Go，可切换、可检测连接，未配置时降级 |
 | 采集 | axios + cheerio + twitterapi.io | 统一 HTTP 层（重试/退避/风控识别/限流）+ 页面解析 + 平台公开 API |
 | 定时任务 | node-cron | 每 30 分钟巡检 |
-| 数据库 | SQLite + Prisma 6 | 4 张表，轻量本地存储 |
+| 数据库 | SQLite + Prisma 6 | 12 张表，轻量本地存储 |
 | 实时通信 | Socket.io 4 | 按关键词房间推送新热点 |
 | 邮件 | Nodemailer | high/urgent 热点 HTML 邮件 |
 | 测试 | Vitest | AI 相关性与热点排序单测 |
@@ -182,6 +197,10 @@ Setting  独立键值表              （系统配置）
 - **Hotspot**：标题、内容、URL、来源、真假、相关性、分析理由、重要性、摘要、互动/作者指标、关联关键词
 - **Notification**：`type`、标题、内容、`isRead`、关联热点
 - **Setting**：`key` / `value` 通用配置
+- **EmailAccount / EmailRecipient**：SMTP 发件账户与收件人
+- **WechatAccount / WechatArticle**：公众号订阅与文章
+- **Source / SourceItem**：AI 资讯信源注册表与条目（含 AI 判定结果、精选标记、事件归属）
+- **SourceEvent / DailyReport**：跨源事件（热度）与每日 AI 日报成刊
 
 ### 3.5 数据源
 
@@ -198,6 +217,12 @@ Setting  独立键值表              （系统配置）
 | IT之家 / 虎嗅 / 少数派 / 爱范儿 / Solidot | RSS / Atom | 按发布时间倒序解析，归入「科技资讯」 |
 | Hacker News 首页 | Algolia `front_page` API | 归入「全球视野」 |
 
+> **AI 资讯订阅源（四页数据来源）**：35 个公开 AI 资讯 RSS（示范 18 + 扩充 17），全部可直连、无需 API Key——T1 官方 7 个（OpenAI News、Google DeepMind、Microsoft Research、AWS Machine Learning、GitHub AI、Apple Machine Learning、BAIR）+ T2 媒体/个人 11 个（The Verge AI、TechCrunch AI、Ars Technica AI、MIT Tech Review AI、The Decoder、Simon Willison、Latent Space、The Gradient、IEEE Spectrum AI、Synced Review、Interconnects）。首次启动自动导入；其中 5 个原示范源（Google Research、Hugging Face、NVIDIA、Mistral、Import AI）在当前网络下不可直连，已替换为上述同类源并停用（保留历史条目，可手动恢复）。
+>
+> **X 账号订阅（可选，需 Key）**：在「系统设置 → 信源配置」里填 twitterapi.io 的 API Key，并添加要订阅的 X 账号（`@` 可省略；请求地址由后端固定，无需填写）；可点「测试连接」验证 Key。配置存 `Setting`（`x.apiKey` / `x.accounts`），Key 只以掩码返回。未配置不影响其他页面；X 订阅抓取目前先落配置与连通性，抓取通道随后接入。
+
+扩充包 17 个（[sourcePack.ts](server/src/services/news/sourcePack.ts)，均经 `server/scripts/check-news-feeds.ts` 实测可解析）：官方一手 5 个（Google AI Blog、Qwen Blog、TensorFlow Blog、Microsoft AI、AWS News）、中文科技媒体 5 个（IT之家、36氪、钛媒体、雷峰网、少数派）、深度 Newsletter/分析 5 个（One Useful Thing、AI Snake Oil、Ben Evans、SemiAnalysis、Pragmatic Engineer）、社区高信号 2 个（Hacker News 高分/Best）。之后可在 `Source` 表或页面「信源」面板启停。
+>
 > 默认巡检并行调用 Hacker News / 掘金 / GitHub / CSDN 四个无需 Key 的源，另加 Twitter 占位（未配置 Key 时返回空）。所有源共用统一 HTTP 层（重试、退避、412/429 识别、按域名限流），每次运行后可通过 `GET /api/sources/status` 查看各源状态。全网热榜是独立的聚合视图，通过 `GET /api/hot-board` 获取，默认缓存 5 分钟，不写入数据库。
 
 ---
@@ -214,6 +239,8 @@ monitor/
 │   │   ├── db.ts                        # PrismaClient 单例
 │   │   ├── types.ts                     # 后端共享类型（采集结果 / AI 结果 / Twitter 过滤配置）
 │   │   ├── routes/                      # HTTP 层：只做参数校验与数据库读写
+│   │   │   ├── news.ts                  # AI 资讯四页接口（精选/全部/热点/事件/统计/刷新）
+│   │   │   ├── reports.ts               # AI 日报接口（最新/列表/详情/生成/重发）
 │   │   │   ├── keywords.ts
 │   │   │   ├── hotspots.ts
 │   │   │   ├── notifications.ts
@@ -231,6 +258,8 @@ monitor/
 │   │   │   ├── queryType.ts             # 查询意图识别与来源优先级
 │   │   │   ├── sourceStatus.ts          # 采集源状态登记（ok/empty/error/timeout）
 │   │   │   ├── ai.ts                    # 查询扩展 + 内容分析（经 Provider 层调用）
+│   │   │   ├── news/                    # AI 资讯：RSS 解析、URL 判重、信源种子、采集入库
+│   │   │   ├── insight/                 # AI 判定、事件聚类与热度、AI 日报生成
 │   │   │   └── email.ts                 # SMTP 邮件
 │   │   ├── jobs/hotspotChecker.ts       # 巡检编排：唯一串联“采集→过滤→AI→入库→通知”的文件
 │   │   ├── utils/
@@ -239,16 +268,17 @@ monitor/
 │   │   ├── test-sources.ts              # 本地脚本：逐个测试 5 个采集源是否可用
 │   │   └── __tests__/                   # Vitest 单测
 │   ├── prisma/
-│   │   ├── schema.prisma                # 数据模型（Keyword / Hotspot / Notification / Setting）
-│   │   └── migrations/                  # 3 个历史迁移
+│   │   ├── schema.prisma                # 数据模型（12 张表：热点/通知/邮件/公众号/AI 资讯/日报）
+│   │   └── migrations/                  # 迁移（按时间顺序执行）
 │   ├── .env.example                     # 环境变量模板
 │   └── package.json                     # dev / build / db:* / test 脚本
 ├── client/                              # 前端：React 19 + Vite 7
 │   ├── src/
-│   │   ├── App.tsx                      # 单文件主应用：仪表盘 / 监控词 / 全网搜索 三个 Tab
+│   │   ├── App.tsx                      # 主应用：精选 / 全部动态 / 热点榜 / AI日报 + 雷达 / 热榜 / 公众号 / 搜索 / 模型 / 邮件
 │   │   ├── main.tsx                     # React 挂载入口
 │   │   ├── index.css                    # Tailwind 4 + 全局主题样式
 │   │   ├── components/
+│   │   │   ├── news/                    # 精选 / 全部动态 / 热点榜 / AI日报 四页组件
 │   │   │   ├── FilterSortBar.tsx        # 筛选 + 排序栏（仪表盘与搜索页共用）
 │   │   │   └── ui/                      # 纯装饰组件（光束 / 流星 / 聚光灯 / 边框 / 文字动画）
 │   │   ├── services/
@@ -385,6 +415,7 @@ sequenceDiagram
 |------|------|----------|
 | [client/src/App.tsx](client/src/App.tsx) | **单文件主应用**。状态、数据加载、WebSocket 监听、全部页面都在这里：仪表盘、全网热榜、监控词、全网搜索等 | 改页面布局、交互、卡片展示、Tab 结构 |
 | [client/src/components/HotBoard.tsx](client/src/components/HotBoard.tsx) | 全网热榜页面：同频热点、平台分组筛选、榜单卡片与展开 / 刷新 | 调整热榜展示与分组 |
+| [client/src/components/news/](client/src/components/news/) | AI 资讯四页：精选时间线、全部动态搜索列表、热点榜事件卡、AI 日报报纸版式 | 调整四页展示与交互 |
 | [client/src/components/FilterSortBar.tsx](client/src/components/FilterSortBar.tsx) | 来源 / 重要性 / 关键词 / 真实性 / 时间筛选 + 5 种排序 | 增加筛选维度或排序项 |
 | [client/src/components/ui/](client/src/components/ui/) | 背景光束、流星、聚光灯、动态边框、文字动画等纯视觉组件 | 调整装饰效果 |
 | [client/src/services/api.ts](client/src/services/api.ts) | 所有 REST 请求封装（关键词 / 热点 / 通知 / 设置 / 手动触发） | 接口路径或请求参数变化 |
@@ -429,6 +460,10 @@ sequenceDiagram
 | 改数据库字段 | [schema.prisma](server/prisma/schema.prisma)，然后 `npx prisma migrate dev` |
 | 改页面 / 卡片 / Tab | [client/src/App.tsx](client/src/App.tsx) |
 | 改筛选排序 UI | [FilterSortBar.tsx](client/src/components/FilterSortBar.tsx)（前后端排序规则分别在两处 `sortHotspots.ts`） |
+| 改 X 账号订阅配置 | 页面「系统设置 → 信源配置」，或 [x/config.ts](server/src/services/x/config.ts)（固定请求地址与校验规则） |
+| 改 AI 资讯信源 / 抓取节奏 | 种子在 [seed.ts](server/src/services/news/seed.ts)，页面「信源」面板或 [sourceAdmin.ts](server/src/services/news/sourceAdmin.ts) 增删启停；流水线在 [index.ts](server/src/index.ts) 的每分钟 tick |
+| 改 AI 判定规则 / 门槛 | 提示词在 [score.ts](server/src/services/insight/score.ts)，门槛在 [types.ts](server/src/services/news/types.ts) 的 `SELECTION_THRESHOLDS` |
+| 改热点榜热度 / AI 日报 | [hot.ts](server/src/services/insight/hot.ts)（热度）与 [daily.ts](server/src/services/insight/daily.ts)（成刊） |
 | 改实时推送 | 服务端 [index.ts](server/src/index.ts#L51-L67) 与 [hotspotChecker.ts](server/src/jobs/hotspotChecker.ts#L222-L230)；前端 [socket.ts](client/src/services/socket.ts) |
 | 改热榜来源 / 解析规则 / 聚类阈值 | [hotBoard.ts](server/src/services/hotBoard.ts) 中的 `HOT_BOARD_DEFS` 与 `mergeTopics` |
 | 改技能包采集 / 报告 | [skills/hot-monitor/scripts/](skills/hot-monitor/scripts/) 与 [analysis-guide.md](skills/hot-monitor/references/analysis-guide.md) |
@@ -458,7 +493,10 @@ cd ../client && npm install
 cp server/.env.example server/.env
 ```
 
-编辑 `server/.env`，可选填入任意一家模型服务的 Key（也可启动后在页面「模型服务」中配置）：
+编辑 `server/.env`，可选填入任意一家模型服务的 Key（也可启动后在页面「系统设置 → 模型服务」中配置）。
+> **AI 资讯四页需要一个大模型 Key** 才能完成「精选判定 / 中文标题摘要 / AI 日报总述」；RSS 采集本身不需要任何 Key。不配置时四页只采集不判定，条目保持待处理。
+>
+> **海外信源抓取失败（超时 / ECONNRESET）说明网络受限**，不是代码问题：在 `server/.env` 配置 `HTTP_PROXY` / `HTTPS_PROXY`（本机代理端口）后重启即可；详见 [交付说明](docs/AI资讯页面_交付说明.md#五补海外信源抓取失败排查2026-12-02-实测定稿)。
 
 ```env
 DATABASE_URL="file:./dev.db"
@@ -522,6 +560,26 @@ cd client && npm run dev
 | `GET/PUT` | `/api/settings` | 系统配置读写 |
 | `GET` | `/api/hot-board` | 全网热榜快照（`refresh=1` 强制刷新，`sources` / `limit` 可选） |
 | `POST` | `/api/check-hotspots` | 手动触发一次巡检 |
+| `GET` | `/api/news/selected` | AI 精选列表（分页 / 天数 / 分类） |
+| `GET` | `/api/news/all` | 全部 AI 动态（搜索 / 信源 / 排序 / 分页） |
+| `GET` | `/api/news/items/:id` | 资讯详情 |
+| `GET` | `/api/news/stats` | 精选统计（今日精选 / 累计 / 信源数 / 最近抓取） |
+| `GET` | `/api/news/hot` | 热点榜（事件维度） |
+| `GET` | `/api/news/events/:id` | 事件详情 |
+| `POST` | `/api/news/refresh` | 手动触发一次全量抓取（异步） |
+| `GET` | `/api/news/sources` | 信源列表（含健康、条目数、入选数） |
+| `POST` | `/api/news/sources` | 新增 RSS 信源 |
+| `PATCH` | `/api/news/sources/:id` | 启停 / 调整抓取间隔 |
+| `POST` | `/api/news/sources/:id/check` | 单源立即抓取（异步） |
+| `DELETE` | `/api/news/sources/:id` | 删除信源 |
+| `GET` | `/api/x/config` | X 账号订阅配置（Key 掩码） |
+| `PUT` | `/api/x/config` | 保存 X API Key / 订阅账号 |
+| `POST` | `/api/x/test` | 用已保存 Key 测试连接（失败也返回 200，用 ok 区分） |
+| `GET` | `/api/reports/latest` | 最新一期 AI 日报 |
+| `GET` | `/api/reports` | AI 日报列表 |
+| `GET` | `/api/reports/:id` | 日报详情 |
+| `POST` | `/api/reports/generate` | 立即生成当日 AI 日报（异步） |
+| `POST` | `/api/reports/:id/resend` | 重发日报邮件 |
 
 **WebSocket 事件**：客户端 `subscribe / unsubscribe`（按关键词订阅房间）；服务端推送 `hotspot:new`、`notification`。
 

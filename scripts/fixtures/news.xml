@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Fixture AI News</title>
+    <link>https://fixture.example.com/</link>
+    <description>Local RSS fixture for ingest verification</description>
+    <item>
+      <title>OpenAI releases GPT-5.5 with 2x reasoning speed</title>
+      <link>https://fixture.example.com/posts/gpt-5-5?utm_source=fixture&amp;utm_medium=rss</link>
+      <description>OpenAI today announced GPT-5.5, claiming 2x faster reasoning and a 40% lower price on the API.</description>
+      <pubDate>Tue, 02 Dec 2026 01:30:00 GMT</pubDate>
+      <author>fixture-desk</author>
+    </item>
+    <item>
+      <title>Anthropic 发布 Claude Opus 5，代码能力大幅提升</title>
+      <link>https://fixture.example.com/posts/claude-opus-5</link>
+      <description>Anthropic 宣布推出 Claude Opus 5，官方称在 SWE-bench 上达到 82%，并同步开放 API。</description>
+      <pubDate>Tue, 02 Dec 2026 02:10:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Google DeepMind open-sources a new robotics model</title>
+      <link>https://fixture.example.com/posts/deepmind-robotics</link>
+      <description>DeepMind released a vision-language-action model for robotics under Apache 2.0.</description>
+      <pubDate>Tue, 02 Dec 2026 03:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>NVIDIA 发布新一代推理芯片，能效提升 3 倍</title>
+      <link>https://fixture.example.com/posts/nvidia-inference-chip</link>
+      <description>NVIDIA 公布新一代推理芯片路线图，声称单位功耗推理吞吐提升 3 倍，2027 年量产。</description>
+      <pubDate>2026-12-02</pubDate>
+    </item>
+    <item>
+      <title>Hugging Face 上线模型排行榜新版本</title>
+      <link>https://fixture.example.com/posts/hf-leaderboard</link>
+      <description>Hugging Face 更新 Open LLM Leaderboard，新增多模态与长上下文评测维度。</description>
+      <pubDate>2026-12-01T18:00:00+08:00</pubDate>
+    </item>
+    <item>
+      <title>AI startup raises $300M series C for agent infrastructure</title>
+      <link>https://fixture.example.com/posts/agent-infra-series-c</link>
+      <description>The company builds sandboxed runtime for AI agents and will use the funding to expand to Europe.</description>
+      <pubDate>Mon, 01 Dec 2026 09:15:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

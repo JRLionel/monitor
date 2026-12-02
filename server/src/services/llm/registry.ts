@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { prisma } from '../../db.js';
+import { getSetting, maskKey, putSetting } from '../settings.js';
 import { CATALOG, DEFAULT_PROVIDER, PROVIDER_IDS } from './catalog.js';
 import { createOpenAICompatibleProvider } from './openaiCompatible.js';
 import type { ChatProvider, ProviderMeta } from './types.js';
@@ -21,35 +21,6 @@ export interface ProviderStatus {
   configured: boolean;
   selectedModel: string;
   models: ProviderMeta['models'];
-}
-
-let hasWarnedDbError = false;
-
-export async function getSetting(key: string): Promise<string | null> {
-  try {
-    const row = await prisma.setting.findUnique({ where: { key } });
-    return row?.value ?? null;
-  } catch (error) {
-    // 数据库不可用时按“未配置”处理，业务会自动走 fallback 分析
-    if (!hasWarnedDbError) {
-      hasWarnedDbError = true;
-      console.warn('读取 AI 配置失败，将使用环境变量或 fallback：', error);
-    }
-    return null;
-  }
-}
-
-export async function putSetting(key: string, value: string): Promise<void> {
-  await prisma.setting.upsert({
-    where: { key },
-    update: { value },
-    create: { key, value },
-  });
-}
-
-export function maskKey(key: string): string {
-  if (key.length <= 8) return '****';
-  return `${key.slice(0, 4)}****${key.slice(-4)}`;
 }
 
 async function resolveApiKey(providerId: string): Promise<string | null> {

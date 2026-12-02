@@ -72,6 +72,9 @@ export const CATALOG: Record<string, ProviderMeta> = {
     authStyle: 'bearer',
     tokenParam: 'max_tokens',
     sessionHeader: true,
+    // deepseek-v4.1-flash 默认开启思考模式，思考 token 会挤占 maxTokens，
+    // 导致批量判定时正文 JSON 为空或被截断（finish_reason=length）。这里统一关闭。
+    extraBody: { thinking: { type: 'disabled' } },
     docsUrl: 'https://opencode.ai/console',
     keyPlaceholder: 'oc_sk_...（OpenCode Console）',
     models: [

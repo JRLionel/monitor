@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  Check,
   CheckCheck,
   ChevronLeft,
   ChevronRight,
@@ -12,6 +13,9 @@ import {
   Plus,
   RefreshCw,
   Rss,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -20,6 +24,7 @@ import {
   type WechatAccount,
   type WechatArticle,
   type WechatFeedPreview,
+  type WechatPresetSource,
   type WechatSchedule,
 } from '../services/api';
 import { onWechatNew } from '../services/socket';
@@ -33,6 +38,18 @@ interface WechatSubscriptionsPanelProps {
 }
 
 const PAGE_SIZE = 20;
+
+const PRESET_CATEGORY_ORDER = [
+  '人工智能',
+  '投资财经',
+  '商业科技',
+  '软件编程',
+  '生活文化',
+  '媒体资讯',
+  '个人成长',
+  '产品设计',
+  '体育运动',
+];
 
 const inputClass =
   'w-full px-4 py-2.5 rounded-xl bg-[#f7f9fb] border border-[#dfe6ec] text-sm text-[#0b1726] placeholder-[#9aa8b5] focus:outline-none focus:border-blue-500/50 focus:ring-2 focus:ring-blue-500/20 transition-all';
@@ -74,6 +91,16 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState<WechatFeedPreview | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const [addMode, setAddMode] = useState<'preset' | 'custom'>('preset');
+  const [presets, setPresets] = useState<WechatPresetSource[]>([]);
+  const [presetsLoading, setPresetsLoading] = useState(false);
+  const [presetsError, setPresetsError] = useState<string | null>(null);
+  const [presetQuery, setPresetQuery] = useState('');
+  const [presetCategory, setPresetCategory] = useState('全部');
+  const [presetSelected, setPresetSelected] = useState<string[]>([]);
+  const [presetSaving, setPresetSaving] = useState(false);
+  const [presetError, setPresetError] = useState<string | null>(null);
 
   const loadAccounts = useCallback(async () => {
     setAccountsLoading(true);
@@ -141,6 +168,51 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
   }, [accounts]);
 
   const selectedAccount = accounts.find(account => account.id === selectedId) ?? null;
+
+  const subscribedFeedUrls = useMemo(
+    () => new Set(accounts.map(account => account.feedUrl)),
+    [accounts]
+  );
+
+  const presetCategoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of presets) {
+      counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
+    }
+    const ordered = [
+      ...PRESET_CATEGORY_ORDER.filter(category => counts.has(category)),
+      ...[...counts.keys()].filter(category => !PRESET_CATEGORY_ORDER.includes(category)),
+    ];
+    return ordered.map(category => ({ category, count: counts.get(category) ?? 0 }));
+  }, [presets]);
+
+  const filteredPresets = useMemo(() => {
+    const query = presetQuery.trim().toLowerCase();
+    return presets.filter(item => {
+      if (presetCategory !== '全部' && item.category !== presetCategory) return false;
+      if (!query) return true;
+      return (
+        item.name.toLowerCase().includes(query) || item.feedUrl.toLowerCase().includes(query)
+      );
+    });
+  }, [presets, presetQuery, presetCategory]);
+
+  const presetGroups = useMemo(() => {
+    const groups = new Map<string, WechatPresetSource[]>();
+    for (const item of filteredPresets) {
+      const list = groups.get(item.category);
+      if (list) {
+        list.push(item);
+      } else {
+        groups.set(item.category, [item]);
+      }
+    }
+    const ordered = [
+      ...PRESET_CATEGORY_ORDER.filter(category => groups.has(category)),
+      ...[...groups.keys()].filter(category => !PRESET_CATEGORY_ORDER.includes(category)),
+    ];
+    return ordered.map(category => ({ category, items: groups.get(category) ?? [] }));
+  }, [filteredPresets]);
 
   const refreshAll = async () => {
     await Promise.all([loadAccounts(), loadArticles()]);
@@ -288,11 +360,42 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
     }
   };
 
+  const loadPresets = useCallback(async () => {
+    setPresetsLoading(true);
+    setPresetsError(null);
+    try {
+      setPresets(await wechatApi.getPresets());
+    } catch (error) {
+      setPresetsError(error instanceof Error ? error.message : '获取平台内置配置失败');
+    } finally {
+      setPresetsLoading(false);
+    }
+  }, []);
+
   const openModal = () => {
     setForm({ name: '', feedUrl: '' });
     setPreview(null);
     setFormError(null);
+    setAddMode('preset');
+    setPresetSelected([]);
+    setPresetQuery('');
+    setPresetCategory('全部');
+    setPresetError(null);
     setModalOpen(true);
+    if (presets.length === 0 && !presetsLoading) void loadPresets();
+  };
+
+  const closeModal = () => {
+    if (saving || presetSaving) return;
+    setModalOpen(false);
+  };
+
+  const togglePreset = (feedUrl: string) => {
+    if (subscribedFeedUrls.has(feedUrl)) return;
+    setPresetSelected(prev =>
+      prev.includes(feedUrl) ? prev.filter(url => url !== feedUrl) : [...prev, feedUrl]
+    );
+    setPresetError(null);
   };
 
   const handleTestFeed = async () => {
@@ -343,6 +446,58 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
     }
   };
 
+  const handleCreatePreset = async () => {
+    const selected = presets.filter(item => presetSelected.includes(item.feedUrl));
+    if (selected.length === 0) {
+      setPresetError('请先选择至少一个平台内置订阅');
+      return;
+    }
+
+    setPresetSaving(true);
+    setPresetError(null);
+
+    try {
+      const result = await wechatApi.createPresetAccounts(
+        selected.map(item => ({ name: item.name, feedUrl: item.feedUrl }))
+      );
+      await refreshAll();
+
+      const { summary } = result;
+      const parts: string[] = [];
+      if (summary.created > 0) {
+        parts.push(
+          summary.deferred > 0
+            ? `已添加 ${summary.created} 个订阅（${summary.deferred} 个暂未获取到内容）`
+            : `已添加 ${summary.created} 个订阅`
+        );
+      }
+      if (summary.skipped > 0) parts.push(`${summary.skipped} 个已存在`);
+      if (summary.failed > 0) parts.push(`${summary.failed} 个失败`);
+
+      const failedDetails = result.results
+        .filter(item => item.status === 'failed')
+        .slice(0, 3)
+        .map(item => `${item.name}：${item.error ?? '添加失败'}`)
+        .join('；');
+
+      if (summary.created + summary.skipped > 0) {
+        notify(
+          failedDetails ? `${parts.join('，')}（${failedDetails}）` : parts.join('，'),
+          summary.failed > 0 ? 'error' : 'success'
+        );
+        setModalOpen(false);
+      } else {
+        setPresetError(
+          `${parts.join('，') || '添加失败'}${failedDetails ? `：${failedDetails}` : ''}`
+        );
+      }
+    } catch (error) {
+      setPresetError(error instanceof Error ? error.message : '添加订阅失败');
+    } finally {
+      setPresetSaving(false);
+    }
+  };
+
   const selectAccount = (id: string | null) => {
     setSelectedId(id);
     setPage(1);
@@ -379,7 +534,7 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
           <button
             onClick={openSchedule}
             disabled={scheduleLoading}
-            className="flex items-center gap-2 rounded-xl border border-[#dfe6ec] bg-white px-4 py-2 text-sm font-medium text-[#42576b] transition-all hover:border-[#c9d5df] hover:text-[#0b1726] disabled:opacity-50"
+            className="btn btn-outline btn-sm"
             title="设置定时刷新规则"
           >
             <Clock className="h-4 w-4" />
@@ -388,14 +543,14 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
           <button
             onClick={handleCheckAll}
             disabled={checkingAll || accounts.length === 0}
-            className="flex items-center gap-2 rounded-xl border border-[#dfe6ec] bg-white px-4 py-2 text-sm font-medium text-[#42576b] transition-all hover:border-[#c9d5df] hover:text-[#0b1726] disabled:opacity-50"
+            className="btn btn-outline btn-sm"
           >
             <RefreshCw className={cn('h-4 w-4', checkingAll && 'animate-spin')} />
             {checkingAll ? '检查中' : '全部检查'}
           </button>
           <button
             onClick={openModal}
-            className="flex items-center gap-2 rounded-xl bg-[#0b1726] px-4 py-2 text-sm font-medium text-white transition-all hover:bg-[#16283d]"
+            className="btn btn-primary btn-sm"
           >
             <Plus className="h-4 w-4" />
             添加订阅
@@ -417,7 +572,7 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
           </p>
           <button
             onClick={openModal}
-            className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#0b1726] px-4 py-2 text-sm font-medium text-white transition-all hover:bg-[#16283d]"
+            className="btn btn-primary btn-sm mt-4"
           >
             <Plus className="h-4 w-4" />
             添加第一个订阅
@@ -431,16 +586,10 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
               <h3 className="text-sm font-semibold text-[#0b1726]">订阅账号</h3>
               <button
                 onClick={() => selectAccount(null)}
-                className={cn(
-                  'rounded-lg border px-2 py-0.5 text-[10px] transition-colors',
-                  selectedId === null
-                    ? 'border-[#0b1726] bg-[#0b1726] text-white'
-                    : 'border-[#dfe6ec] text-[#5f7183] hover:text-[#0b1726]'
-                )}
+                className={cn('btn btn-xs', selectedId === null && 'is-active')}
               >
                 全部
-              </button>
-            </header>
+              </button>            </header>
             <div>
               {accounts.map(account => {
                 const status = accountStatus(account);
@@ -507,12 +656,7 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
                         title="立即检查"
                         onClick={() => handleCheckOne(account)}
                         disabled={actionId === account.id}
-                        className={cn(
-                          'rounded-lg p-1 transition-colors hover:bg-[#eef2f6]',
-                          account.isBuiltin
-                            ? 'text-emerald-600 hover:text-emerald-700'
-                            : 'hover:text-[#0b1726]'
-                        )}
+                        className={cn('icon-btn-ghost', account.isBuiltin && 'is-success')}
                       >
                         {actionId === account.id ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -525,7 +669,7 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
                           title={account.isActive ? '暂停订阅' : '启用订阅'}
                           onClick={() => handleToggle(account)}
                           disabled={actionId === account.id}
-                          className="rounded-lg p-1 transition-colors hover:bg-[#eef2f6] hover:text-[#0b1726]"
+                          className="icon-btn-ghost"
                         >
                           {account.isActive ? (
                             <Pause className="h-3.5 w-3.5" />
@@ -539,7 +683,7 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
                           title="删除订阅"
                           onClick={() => handleDelete(account)}
                           disabled={actionId === account.id}
-                          className="rounded-lg p-1 transition-colors hover:bg-red-500/10 hover:text-red-600"
+                          className="icon-btn-ghost is-danger"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -568,18 +712,13 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
                     setUnreadOnly(value => !value);
                     setPage(1);
                   }}
-                  className={cn(
-                    'rounded-lg border px-2.5 py-1 text-[11px] transition-colors',
-                    unreadOnly
-                      ? 'border-[#0b1726] bg-[#0b1726] text-white'
-                      : 'border-[#dfe6ec] text-[#5f7183] hover:text-[#0b1726]'
-                  )}
+                  className={cn('btn btn-xs', unreadOnly && 'is-active')}
                 >
                   仅未读
                 </button>
                 <button
                   onClick={handleMarkAllRead}
-                  className="flex items-center gap-1 rounded-lg border border-[#dfe6ec] px-2.5 py-1 text-[11px] text-[#5f7183] transition-colors hover:text-[#0b1726]"
+                  className="btn btn-outline btn-xs"
                 >
                   <CheckCheck className="h-3 w-3" />
                   全部已读
@@ -587,7 +726,7 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
                 <button
                   onClick={handleRefreshArticles}
                   disabled={refreshing || articlesLoading || accounts.length === 0}
-                  className="flex items-center gap-1 rounded-lg border border-[#dfe6ec] px-2.5 py-1 text-[11px] text-[#5f7183] transition-colors hover:text-[#0b1726] disabled:opacity-50"
+                  className="btn btn-outline btn-xs"
                   title="从订阅源拉取最新文章"
                 >
                   <RefreshCw
@@ -666,7 +805,7 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
                   <button
                     onClick={() => setPage(value => Math.max(1, value - 1))}
                     disabled={page <= 1 || articlesLoading}
-                    className="rounded-lg border border-[#dfe6ec] p-1 transition-colors hover:text-[#0b1726] disabled:opacity-40"
+                    className="icon-btn-ghost"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
                   </button>
@@ -676,7 +815,7 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
                   <button
                     onClick={() => setPage(value => Math.min(totalPages, value + 1))}
                     disabled={page >= totalPages || articlesLoading}
-                    className="rounded-lg border border-[#dfe6ec] p-1 transition-colors hover:text-[#0b1726] disabled:opacity-40"
+                    className="icon-btn-ghost"
                   >
                     <ChevronRight className="h-3.5 w-3.5" />
                   </button>
@@ -708,105 +847,390 @@ export default function WechatSubscriptionsPanel({ onToast }: WechatSubscription
       {modalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-          onClick={() => setModalOpen(false)}
+          onClick={closeModal}
         >
-          <div
-            className="w-full max-w-lg space-y-4 rounded-2xl border border-[#dfe6ec] bg-white p-6"
+          <motion.div
+            initial={{ opacity: 0, y: 16, scale: 0.985 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+            className="relative flex min-w-0 max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-[22px] border border-[#d8e2ec] bg-white shadow-[0_44px_110px_-42px_rgba(11,23,38,0.7)] md:flex-row"
             onClick={event => event.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-[#0b1726]">添加公众号订阅</h3>
-              <button
-                onClick={() => setModalOpen(false)}
-                className="rounded-lg p-1.5 text-slate-500 transition-all hover:bg-[#eef2f6] hover:text-[#0b1726]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+            <span className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[2px] bg-gradient-to-r from-[#1d4ed8] via-[#38bdf8] to-transparent" />
+            <span className="pointer-events-none absolute -right-20 -top-24 h-56 w-56 rounded-full bg-[radial-gradient(circle,rgba(29,78,216,0.12),transparent_68%)]" />
 
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#5f7183]">公众号名称</label>
-              <input
-                className={inputClass}
-                placeholder="如：少数派"
-                value={form.name}
-                onChange={event => setForm(prev => ({ ...prev, name: event.target.value }))}
-              />
-            </div>
+            <aside className="relative grid shrink-0 grid-cols-2 gap-1.5 border-b border-[#e6edf3] bg-[linear-gradient(180deg,#f8fbfd_0%,#eef3f8_100%)] p-2 md:flex md:w-[196px] md:flex-col md:border-b-0 md:border-r md:p-3.5 md:py-5">
+              <div className="mb-5 hidden px-2 md:block">
+                <p className="tech-label">Subscribe</p>
+                <p className="font-display mt-1.5 text-[15px] leading-none text-[#0b1726]">
+                  订阅配置
+                </p>
+              </div>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#5f7183]">
-                订阅源地址（RSS / Atom）
-              </label>
-              <div className="flex gap-2">
-                <input
-                  className={inputClass}
-                  placeholder="https://example.com/wechat/feed.xml"
-                  value={form.feedUrl}
-                  onChange={event => {
-                    setForm(prev => ({ ...prev, feedUrl: event.target.value }));
-                    setPreview(null);
-                  }}
-                />
+              <div className="contents md:block md:flex-none md:space-y-1.5">
+                {(
+                  [
+                    { key: 'preset', label: '平台内置', en: 'PRESET', icon: Sparkles },
+                    { key: 'custom', label: '自定义配置', en: 'CUSTOM', icon: SlidersHorizontal },
+                  ] as const
+                ).map(tab => {
+                  const Icon = tab.icon;
+                  const active = addMode === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => {
+                        setAddMode(tab.key);
+                        setPresetError(null);
+                        setFormError(null);
+                      }}
+                      className={cn(
+                        'group relative flex min-w-0 w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-all duration-200 md:px-3',
+                        active
+                          ? 'border-[#d9e4f1] bg-white text-[#0b1726] shadow-[0_10px_22px_-18px_rgba(11,23,38,0.65)]'
+                          : 'border-transparent text-[#5f7183] hover:border-[#e0e8f0] hover:bg-white/70 hover:text-[#0b1726]'
+                      )}
+                    >
+                      {active && (
+                        <span className="absolute inset-y-2 left-0 hidden w-[3px] rounded-full bg-[#1d4ed8] md:block" />
+                      )}
+                      <span
+                        className={cn(
+                          'grid h-7 w-7 shrink-0 place-items-center rounded-lg transition-colors',
+                          active
+                            ? 'bg-[#e9efff] text-[#1d4ed8]'
+                            : 'bg-white/80 text-[#8a99a8] group-hover:text-[#1d4ed8]'
+                        )}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block truncate text-[13px] font-semibold leading-tight">
+                          {tab.label}
+                        </span>
+                        <span className="tech-label mt-0.5 hidden text-[9px] md:block">
+                          {tab.en}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-auto hidden px-2 pt-6 md:block">
+                <div className="h-px bg-[#dfe6ec]" />
+                <p className="mt-3 text-[10px] leading-relaxed text-[#8a99a8]">
+                  从平台预置源选择，或手动填写公众号 RSS / Atom 地址。
+                </p>
+              </div>
+            </aside>
+
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div className="flex items-start justify-between gap-3 border-b border-[#edf1f5] px-5 py-4 md:px-6 md:py-5">
+                <div>
+                  <p className="tech-label">WeChat / Subscribe</p>
+                  <h3 className="font-display mt-1.5 text-[21px] leading-none tracking-tight text-[#0b1726] md:text-[23px]">
+                    添加公众号订阅
+                  </h3>
+                  <p className="mt-2 text-xs text-[#8a99a8]">
+                    {addMode === 'preset'
+                      ? presets.length > 0
+                        ? `${presetCategoryCounts.length} 个分类 · ${presets.length} 个平台预置公众号，可同时订阅多个`
+                        : '从平台预置公众号中选择，可同时订阅多个'
+                      : '填写公众号名称与 RSS / Atom 地址，保存后建立文章基线'}
+                  </p>
+                </div>
                 <button
-                  onClick={handleTestFeed}
-                  disabled={testing}
-                  className="flex shrink-0 items-center gap-1.5 rounded-xl border border-[#dfe6ec] px-3 text-xs font-medium text-[#42576b] transition-colors hover:text-[#0b1726] disabled:opacity-50"
+                  onClick={closeModal}
+                  disabled={saving || presetSaving}
+                  className="icon-btn-ghost shrink-0"
+                  aria-label="关闭"
                 >
-                  {testing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Rss className="h-3.5 w-3.5" />
-                  )}
-                  检测
+                  <X className="h-4 w-4" />
                 </button>
               </div>
-              <p className="mt-1.5 text-[11px] text-[#8a99a8]">
-                支持公众号转 RSS 服务生成的订阅地址，保存后会以当前最新文章为基线
-              </p>
-            </div>
 
-            {preview && (
-              <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.06] p-3">
-                <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-                  <CheckCheck className="h-3.5 w-3.5" />
-                  已识别 {preview.itemCount} 篇文章
-                  {preview.feedTitle ? ` · ${preview.feedTitle}` : ''}
-                </p>
-                <ul className="mt-2 space-y-1">
-                  {preview.items.slice(0, 3).map(item => (
-                    <li key={item.url} className="truncate text-[11px] text-[#5c6f82]">
-                      · {item.title}
-                      {item.publishedAt ? ` · ${relativeTime(item.publishedAt)}` : ''}
-                    </li>
-                  ))}
-                </ul>
+              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 md:px-6 md:py-5">
+                {addMode === 'preset' ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative min-w-[200px] flex-1">
+                        <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9aa8b5]" />
+                        <input
+                          className={cn(inputClass, 'pl-9 pr-9')}
+                          placeholder="搜索公众号名称"
+                          value={presetQuery}
+                          onChange={event => setPresetQuery(event.target.value)}
+                        />
+                        {presetQuery && (
+                          <button
+                            onClick={() => setPresetQuery('')}
+                            className="absolute right-2 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full text-[#9aa8b5] transition-colors hover:bg-[#eef2f6] hover:text-[#33475b]"
+                            aria-label="清空搜索"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#dfe6ec] bg-[#f7f9fb] px-2.5 py-1 text-[11px] font-medium text-[#5c6f82]">
+                        <span
+                          className={cn(
+                            'h-1.5 w-1.5 rounded-full',
+                            presetSelected.length > 0 ? 'bg-[#1d4ed8]' : 'bg-[#c9d5df]'
+                          )}
+                        />
+                        已选 {presetSelected.length}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {[{ category: '全部', count: presets.length }, ...presetCategoryCounts].map(
+                        ({ category, count }) => {
+                          const active = presetCategory === category;
+                          return (
+                            <button
+                              key={category}
+                              type="button"
+                              onClick={() => setPresetCategory(category)}
+                              className={cn(
+                                'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-all duration-200',
+                                active
+                                  ? 'border-[#c7d7fe] bg-[#e9efff] text-[#1d4ed8]'
+                                  : 'border-[#e3e9ef] bg-white text-[#5f7183] hover:border-[#b9cdf5] hover:bg-[#f8fbff] hover:text-[#1d4ed8]'
+                              )}
+                            >
+                              {category}
+                              <span
+                                className={cn(
+                                  'font-mono-tech text-[9px]',
+                                  active ? 'text-[#1d4ed8]/70' : 'text-[#a4b1bd]'
+                                )}
+                              >
+                                {count}
+                              </span>
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+
+                    {presetsLoading ? (
+                      <div className="flex flex-wrap gap-2 py-2">
+                        {Array.from({ length: 18 }).map((_, index) => (
+                          <span
+                            key={index}
+                            className="h-7 animate-pulse rounded-full bg-[#eef2f6]"
+                            style={{ width: `${64 + (index % 4) * 22}px` }}
+                          />
+                        ))}
+                      </div>
+                    ) : presetsError ? (
+                      <div className="rounded-2xl border border-red-500/20 bg-red-500/10 px-4 py-4 text-center text-xs text-red-600">
+                        <p>{presetsError}</p>
+                        <button
+                          onClick={() => void loadPresets()}
+                          className="btn btn-outline btn-xs mt-3"
+                        >
+                          重新加载
+                        </button>
+                      </div>
+                    ) : filteredPresets.length === 0 ? (
+                      <div className="py-14 text-center">
+                        <span className="mx-auto grid h-10 w-10 place-items-center rounded-full bg-[#f2f5f8] text-[#9aa8b5]">
+                          <Search className="h-4 w-4" />
+                        </span>
+                        <p className="mt-3 text-sm text-[#6f8194]">没有匹配的公众号</p>
+                        <p className="mt-1 text-[11px] text-[#a4b1bd]">试试其他关键词</p>
+                      </div>
+                    ) : (
+                      <div className="relative">
+                        <div className="max-h-[48vh] overflow-y-auto pb-6 pr-1">
+                          {presetGroups.map(group => (
+                            <section key={group.category} className="mb-1 last:mb-0">
+                              <div className="sticky top-0 z-[1] flex items-center gap-2 bg-white/95 py-2 backdrop-blur">
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#1d4ed8]" />
+                                <h4 className="text-[12px] font-semibold text-[#0b1726]">
+                                  {group.category}
+                                </h4>
+                                <span className="font-mono-tech text-[10px] text-[#9aa8b5]">
+                                  {group.items.length}
+                                </span>
+                                <span className="h-px flex-1 bg-[#edf1f5]" />
+                              </div>
+                              <div className="flex flex-wrap gap-2 pb-2">
+                                {group.items.map(item => {
+                                  const selected = presetSelected.includes(item.feedUrl);
+                                  const subscribed = subscribedFeedUrls.has(item.feedUrl);
+                                  return (
+                                    <button
+                                      key={item.feedUrl}
+                                      type="button"
+                                      title={subscribed ? '已订阅' : item.name}
+                                      disabled={subscribed || presetSaving}
+                                      onClick={() => togglePreset(item.feedUrl)}
+                                      className={cn(
+                                        'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-all duration-200 active:scale-[0.97]',
+                                        subscribed
+                                          ? 'cursor-not-allowed border-dashed border-[#e3e9ef] bg-[#f7f9fb] text-[#a4b1bd]'
+                                          : selected
+                                            ? 'border-[#0b1726] bg-[linear-gradient(135deg,#0b1726_0%,#16304a_100%)] text-white shadow-[0_10px_20px_-14px_rgba(11,23,38,0.85)]'
+                                            : 'border-[#dfe6ec] bg-white text-[#33475b] hover:-translate-y-px hover:border-[#b9cdf5] hover:bg-[#f8fbff] hover:text-[#1d4ed8] hover:shadow-[0_10px_18px_-16px_rgba(29,78,216,0.75)]'
+                                      )}
+                                    >
+                                      {selected && !subscribed && (
+                                        <span className="grid h-3.5 w-3.5 place-items-center rounded-full bg-white/15">
+                                          <Check className="h-2.5 w-2.5" />
+                                        </span>
+                                      )}
+                                      {item.name}
+                                      {subscribed && (
+                                        <span className="rounded-full bg-[#eef2f6] px-1.5 py-px text-[9px] text-[#8a99a8]">
+                                          已订阅
+                                        </span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </section>
+                          ))}
+                        </div>
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-white to-transparent" />
+                      </div>
+                    )}
+
+                    {presetError && (
+                      <p className="rounded-xl border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-600">
+                        {presetError}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="space-y-4 rounded-2xl border border-[#e6edf3] bg-[#f9fbfd] p-4">
+                      <div>
+                        <label className="mb-1.5 block text-xs font-medium text-[#5f7183]">
+                          公众号名称
+                        </label>
+                        <input
+                          className={inputClass}
+                          placeholder="如：少数派"
+                          value={form.name}
+                          onChange={event =>
+                            setForm(prev => ({ ...prev, name: event.target.value }))
+                          }
+                        />
+                      </div>
+
+                      <div>
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <label className="block text-xs font-medium text-[#5f7183]">
+                            订阅源地址
+                          </label>
+                          <span className="font-mono-tech rounded border border-[#e3e9ef] bg-white px-1.5 py-0.5 text-[9px] tracking-wider text-[#8a99a8]">
+                            RSS / ATOM
+                          </span>
+                        </div>
+                        <div className="flex gap-2">
+                          <input
+                            className={cn(inputClass, 'min-w-0 flex-1')}
+                            placeholder="https://example.com/wechat/feed.xml"
+                            value={form.feedUrl}
+                            onChange={event => {
+                              setForm(prev => ({ ...prev, feedUrl: event.target.value }));
+                              setPreview(null);
+                            }}
+                          />
+                          <button
+                            onClick={handleTestFeed}
+                            disabled={testing}
+                            className="btn btn-outline shrink-0"
+                          >
+                            {testing ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Rss className="h-3.5 w-3.5" />
+                            )}
+                            检测
+                          </button>
+                        </div>
+                        <p className="mt-1.5 text-[11px] text-[#8a99a8]">
+                          支持公众号转 RSS 服务生成的订阅地址，保存后会以当前最新文章为基线
+                        </p>
+                      </div>
+                    </div>
+
+                    {preview && (
+                      <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.06] p-3">
+                        <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                          <CheckCheck className="h-3.5 w-3.5" />
+                          已识别 {preview.itemCount} 篇文章
+                          {preview.feedTitle ? ` · ${preview.feedTitle}` : ''}
+                        </p>
+                        <ul className="mt-2 space-y-1">
+                          {preview.items.slice(0, 3).map(item => (
+                            <li key={item.url} className="truncate text-[11px] text-[#5c6f82]">
+                              · {item.title}
+                              {item.publishedAt ? ` · ${relativeTime(item.publishedAt)}` : ''}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {formError && (
+                      <p className="rounded-xl border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-600">
+                        {formError}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
-            )}
 
-            {formError && (
-              <p className="rounded-xl border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-600">
-                {formError}
-              </p>
-            )}
-
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                onClick={() => setModalOpen(false)}
-                className="rounded-xl border border-[#dfe6ec] px-4 py-2 text-sm text-[#5f7183] transition-colors hover:text-[#0b1726]"
-              >
-                取消
-              </button>
-              <button
-                onClick={handleCreate}
-                disabled={saving}
-                className="flex items-center gap-2 rounded-xl bg-[#0b1726] px-4 py-2 text-sm font-medium text-white transition-all hover:bg-[#16283d] disabled:opacity-50"
-              >
-                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                确认订阅
-              </button>
+              <div className="flex items-center justify-between gap-3 border-t border-[#edf1f5] bg-[#fcfdfe] px-5 py-3.5 md:px-6">
+                <p className="hidden text-[11px] text-[#8a99a8] sm:block">
+                  {addMode === 'preset'
+                    ? presetSelected.length > 0
+                      ? `已选择 ${presetSelected.length} 个公众号`
+                      : '选择后可批量创建订阅'
+                    : '保存后会以当前最新文章为基线'}
+                </p>
+                <div className="flex flex-1 justify-end gap-2">
+                  <button
+                    onClick={closeModal}
+                    disabled={saving || presetSaving}
+                    className="btn btn-ghost"
+                  >
+                    取消
+                  </button>
+                  <button
+                    onClick={addMode === 'preset' ? handleCreatePreset : handleCreate}
+                    disabled={
+                      saving ||
+                      presetSaving ||
+                      (addMode === 'preset' && presetSelected.length === 0)
+                    }
+                    className="btn btn-primary"
+                  >
+                    {(saving || presetSaving) && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    )}
+                    {presetSaving ? (
+                      '添加中…'
+                    ) : (
+                      <>
+                        确认订阅
+                        {addMode === 'preset' && presetSelected.length > 0 && (
+                          <span className="btn-count">{presetSelected.length}</span>
+                        )}
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
     </div>

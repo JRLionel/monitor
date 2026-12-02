@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Fixture Atom Feed</title>
+  <link href="https://fixture2.example.com/" rel="alternate"/>
+  <updated>2026-12-02T04:00:00Z</updated>
+  <id>urn:uuid:fixture-atom-feed</id>
+  <entry>
+    <title>Meta 开源新的多模态模型，支持 1M 上下文</title>
+    <link href="https://fixture2.example.com/posts/meta-multimodal" rel="alternate"/>
+    <id>urn:uuid:meta-multimodal-1</id>
+    <published>2026-12-02T03:30:00Z</published>
+    <updated>2026-12-02T03:30:00Z</updated>
+    <author><name>Fixture Atom Desk</name></author>
+    <summary>Meta released a new multimodal model with a 1M token context window under a permissive license.</summary>
+  </entry>
+  <entry>
+    <title>欧盟 AI 法案新增通用模型条款解读</title>
+    <link href="https://fixture2.example.com/posts/eu-ai-act-gpai" rel="alternate"/>
+    <id>urn:uuid:eu-ai-act-1</id>
+    <published>2026-12-02T04:00:00+01:00</published>
+    <updated>2026-12-02T04:00:00+01:00</updated>
+    <summary>欧盟委员会发布通用目的 AI 模型合规指引，明确训练数据披露与系统性风险评估要求。</summary>
+  </entry>
+</feed>

@@ -159,12 +159,7 @@ export default function SettingsPanel({ onToast }: SettingsPanelProps) {
             <button
               key={p.id}
               onClick={() => handleSelectProvider(p)}
-              className={cn(
-                'w-full flex items-center gap-3 px-3 py-3 rounded-xl text-left transition-all border',
-                selected
-                  ? 'bg-[#eef3f8] border-[#dfe6ec]'
-                  : 'border-transparent hover:bg-[#f5f8fb]'
-              )}
+              className={cn('select-row', selected && 'is-active')}
             >
               <div
                 className={cn(
@@ -213,7 +208,7 @@ export default function SettingsPanel({ onToast }: SettingsPanelProps) {
               href={provider.docsUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#dfe6ec] text-xs text-[#33475b] hover:text-[#0b1726] hover:border-[#c9d5df] transition-all"
+              className="btn btn-outline btn-xs"
             >
               获取密钥
               <ExternalLink className="w-3.5 h-3.5" />
@@ -247,7 +242,7 @@ export default function SettingsPanel({ onToast }: SettingsPanelProps) {
               <button
                 type="button"
                 onClick={() => setShowKey(v => !v)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-[#33475b] transition-colors"
+                className="icon-btn-ghost absolute right-1.5 top-1/2 -translate-y-1/2"
               >
                 {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -255,7 +250,7 @@ export default function SettingsPanel({ onToast }: SettingsPanelProps) {
             <button
               onClick={handleSaveKey}
               disabled={!keyInput.trim() || isSavingKey}
-              className="px-4 rounded-xl text-sm font-medium bg-blue-500/15 text-[#1d4ed8] border border-blue-500/25 hover:bg-blue-500/25 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+              className="btn btn-accent px-4"
             >
               {isSavingKey ? '保存中' : '保存'}
             </button>
@@ -273,7 +268,7 @@ export default function SettingsPanel({ onToast }: SettingsPanelProps) {
           <button
             onClick={handleRefresh}
             disabled={isRefreshing}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#dfe6ec] text-xs text-[#5c6f82] hover:text-[#0b1726] hover:border-[#c9d5df] transition-all disabled:opacity-50"
+            className="btn btn-outline btn-xs"
           >
             <RefreshCw className={cn('w-3.5 h-3.5', isRefreshing && 'animate-spin')} />
             获取模型列表
@@ -290,10 +285,8 @@ export default function SettingsPanel({ onToast }: SettingsPanelProps) {
                 key={model.id}
                 onClick={() => handleSelectModel(model)}
                 className={cn(
-                  'p-4 rounded-xl border bg-white flex flex-col gap-2 cursor-pointer transition-all',
-                  selected
-                    ? 'border-blue-500/40 bg-blue-500/[0.06]'
-                    : 'border-[#dfe6ec] hover:border-[#c9d5df]'
+                  'select-card p-4 flex flex-col gap-2 cursor-pointer',
+                  selected && 'is-active'
                 )}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -332,7 +325,7 @@ export default function SettingsPanel({ onToast }: SettingsPanelProps) {
                       handleTest(model);
                     }}
                     disabled={test.status === 'loading'}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#dfe6ec] text-xs text-[#33475b] hover:text-[#0b1726] hover:border-[#c9d5df] transition-all disabled:opacity-50"
+                    className="btn btn-outline btn-xs"
                   >
                     {test.status === 'loading' ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />

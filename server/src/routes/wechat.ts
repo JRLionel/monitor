@@ -11,6 +11,7 @@ import {
 import { checkWechatAccount, importHistoryArticles, runWechatCheck } from '../jobs/wechatChecker.js';
 import { getWechatSchedule, saveWechatSchedule } from '../services/wechat/schedule.js';
 import { isBuiltinAccountId } from '../services/wechat/builtin.js';
+import { WECHAT_PRESET_SOURCES } from '../services/wechat/presets.js';
 
 interface AccountUpdateInput {
   name?: string;
@@ -83,6 +84,11 @@ export default function createWechatRouter(io: Server): Router {
     } catch (error) {
       res.status(400).json({ error: errorMessage(error) });
     }
+  });
+
+  // 平台内置（预置）公众号订阅源列表
+  router.get('/presets', (_req, res) => {
+    res.json(WECHAT_PRESET_SOURCES);
   });
 
   // 订阅列表（含未读数），内置默认订阅固定排在首位
@@ -163,6 +169,112 @@ export default function createWechatRouter(io: Server): Router {
       if ((error as { code?: string })?.code === 'P2002') {
         return res.status(409).json({ error: '该订阅源已存在' });
       }
+      res.status(400).json({ error: errorMessage(error) });
+    }
+  });
+
+  // 批量添加平台内置订阅：先尝试抓取；抓取失败也保存配置，交给后台检查任务重试
+  router.post('/accounts/presets', async (req, res) => {
+    try {
+      const rawItems: unknown = req.body?.items;
+      if (!Array.isArray(rawItems) || rawItems.length === 0) {
+        return res.status(400).json({ error: '请选择至少一个平台内置订阅' });
+      }
+      if (rawItems.length > 500) {
+        return res.status(400).json({ error: '单次最多添加 500 个订阅' });
+      }
+
+      type Outcome = {
+        name: string;
+        status: 'baseline' | 'deferred' | 'exists' | 'failed';
+        error?: string;
+      };
+
+      const outcomes: Outcome[] = [];
+      const queue = [...rawItems];
+
+      const worker = async () => {
+        while (queue.length > 0) {
+          const raw = queue.shift() as { name?: unknown; feedUrl?: unknown } | undefined;
+          const name = typeof raw?.name === 'string' ? raw.name.trim() : '';
+          if (!name) {
+            outcomes.push({ name: '未命名订阅', status: 'failed', error: '缺少公众号名称' });
+            continue;
+          }
+
+          let feedUrl: string;
+          try {
+            feedUrl = normalizeFeedUrl(raw?.feedUrl);
+          } catch (error) {
+            outcomes.push({ name, status: 'failed', error: errorMessage(error) });
+            continue;
+          }
+
+          const existing = await prisma.wechatAccount.findUnique({ where: { feedUrl } });
+          if (existing) {
+            outcomes.push({ name, status: 'exists' });
+            continue;
+          }
+
+          let preview: Awaited<ReturnType<typeof previewWechatFeed>> | null = null;
+          let fetchError: string | undefined;
+          try {
+            const result = await previewWechatFeed(feedUrl, 'rss', 20);
+            if (result.feedTitle || result.items.length > 0) {
+              preview = result;
+            } else {
+              fetchError = '暂未获取到有效内容';
+            }
+          } catch (error) {
+            fetchError = errorMessage(error);
+          }
+
+          try {
+            const account = await prisma.wechatAccount.create({
+              data: {
+                name,
+                feedUrl,
+                sourceType: 'rss',
+                baselineDone: Boolean(preview),
+                lastArticleAt: preview ? newestPublishedAt(preview.items) : null,
+                lastCheckedAt: preview ? new Date() : null,
+                lastError: null,
+              },
+            });
+            if (preview) {
+              await importHistoryArticles(account.id, preview.items);
+            }
+            outcomes.push({
+              name,
+              status: preview ? 'baseline' : 'deferred',
+              ...(fetchError ? { error: fetchError } : {}),
+            });
+          } catch (error) {
+            if ((error as { code?: string })?.code === 'P2002') {
+              outcomes.push({ name, status: 'exists' });
+            } else {
+              outcomes.push({ name, status: 'failed', error: errorMessage(error) });
+            }
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: Math.min(3, queue.length) }, () => worker()));
+
+      const count = (status: Outcome['status']) =>
+        outcomes.filter(item => item.status === status).length;
+
+      res.status(201).json({
+        results: outcomes,
+        summary: {
+          created: count('baseline') + count('deferred'),
+          baseline: count('baseline'),
+          deferred: count('deferred'),
+          skipped: count('exists'),
+          failed: count('failed'),
+        },
+      });
+    } catch (error) {
       res.status(400).json({ error: errorMessage(error) });
     }
   });

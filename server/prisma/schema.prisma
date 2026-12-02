@@ -130,3 +130,125 @@ model WechatArticle {
 
   @@index([accountId, publishedAt])
 }
+
+// ---------------------------------------------------------------------------
+// AI 资讯（借鉴 AIHOT 的「源订阅」通道）：精选 / 全部动态 / 热点榜 / AI 日报
+// ---------------------------------------------------------------------------
+
+// 信源注册表：一源一行，承载 AIHOT 式的类型、分级、参与方式与抓取节奏
+model Source {
+  id                String   @id @default(uuid())
+  slug              String   @unique // 稳定标识（如 rss-openai-news），写入 SourceItem 归属
+  name              String
+  kind              String   @default("rss") // rss | web_list | json_list | x_search | mp_account | external
+  config            String   @default("{}") // JSON：feedUrl / 选择器 / 字段路径（按 kind 白名单校验）
+  tier              String   @default("T2") // T1 | T1_5 | T2 | EXCLUDE_MP
+  participationMode String   @default("editorial") // editorial 进精选 | hot_signal 只作热度证据 | isolated 不公开
+  acquisition       String   @default("feed") // feed 订阅驱动 | keyword_search 关键词驱动
+  intervalMinutes   Int      @default(60)
+  enabled           Boolean  @default(true)
+  cursor            String? // JSON：etag / lastModified / lastSeenAt
+  lastFetchAt       DateTime?
+  lastOkAt          DateTime?
+  failCount         Int      @default(0)
+  lastError         String?
+  nextFetchAt       DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  items             SourceItem[]
+
+  @@index([enabled, nextFetchAt])
+}
+
+// 信源条目：统一候选池，判重 + AI 判定 + 精选落位 + 事件归组
+model SourceItem {
+  id              String   @id @default(uuid())
+  sourceId        String
+  source          Source   @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  identityKey     String   @unique // URL 归一化后的稳定身份（判重主键）
+  title           String
+  url             String
+  summary         String? // 原始摘要 / RSS description
+  content         String? // 正文片段（可选，供 AI 分析）
+  author          String?
+  publishedAt     DateTime?
+  publicationTime String? // 'date' | 'datetime'，区分"仅有日期"与"精确时刻"
+  /** 旧文标记：发现时已发布超过 48 小时（首次导入的存量、迟到的旧帖）→ 不进精选/热点/日报，也不消耗 AI 判定。 */
+  backfill        Boolean  @default(false)
+  // AI 判断与写作
+  status          String   @default("pending") // pending | scored | rejected | skipped
+  isReal          Boolean?
+  relevance       Int? // 关键词相关性（hot_signal 用）
+  score           Int? // 资讯价值分 0-100（精选门槛用）
+  importance      String? // low | medium | high | urgent
+  titleZh         String? // 中文标题（外文源）
+  summaryZh       String? // 中文摘要
+  reason          String? // 推荐理由
+  category        String?
+  tagsJson        String?
+  isSelected      Boolean  @default(false)
+  analyzedAt      DateTime?
+  promptHash      String? // 提示词版本（内容哈希）
+  eventId         String?
+  event           SourceEvent? @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([status])
+  @@index([publishedAt])
+  @@index([isSelected, publishedAt])
+  @@index([eventId])
+  @@index([sourceId, createdAt])
+  @@index([backfill, publishedAt])
+}
+
+// 事件：跨源同题聚合，支撑"热点榜"与热度（独立来源数）
+model SourceEvent {
+  id          String   @id @default(uuid())
+  title       String
+  digest      String? // 事件综述（可选，AI 生成）
+  heat        Float    @default(0)
+  sourceCount Int      @default(0)
+  itemCount   Int      @default(0)
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+  items       SourceItem[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([heat])
+  @@index([lastSeenAt])
+}
+
+// 事件关系复核决定缓存：同一对条目在有效期内复用模型判断，避免每轮重复付费
+model EventPairDecision {
+  pairKey    String   @id // sha256(有序条目身份 + 提示词版本)[:40]
+  decision   String // same | different
+  confidence Float?
+  model      String?
+  reason     String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+// AI 日报：规则/模型产出的每日成刊，支持站内阅读与邮件重发
+model DailyReport {
+  id           String    @id @default(uuid())
+  date         String    @unique // 北京日期 YYYY-MM-DD
+  status       String    @default("pending") // pending | running | success | failed | skipped
+  trigger      String    @default("schedule") // schedule | manual
+  title        String?
+  overview     String?
+  sectionsJson String? // { lead, items[], watchlist[], stats }
+  itemCount    Int       @default(0)
+  model        String?
+  generatedBy  String? // ai | fallback
+  error        String?
+  sentAt       DateTime?
+  createdAt    DateTime  @default(now())
+  finishedAt   DateTime?
+
+  @@index([createdAt])
+  @@index([status])
+}

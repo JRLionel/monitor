@@ -12,6 +12,7 @@ dist-ssr
 .env.*
 !.env.example
 *.local
+aliyun-api.env
 
 # Local database
 *.db

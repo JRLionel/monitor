@@ -1,4 +1,6 @@
 import axios, { AxiosError, type AxiosRequestConfig, type AxiosResponse } from 'axios';
+import https from 'node:https';
+import { promises as dns } from 'node:dns';
 
 const DESKTOP_AGENTS = [
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -243,6 +245,32 @@ function retryDelayMs(error: HttpError, attempt: number, baseDelayMs: number, ma
   return Math.min(exponential + jitter, maxDelayMs);
 }
 
+// 该子域名的 TLS SNI 在部分网络下会被重置，但其所在 Cloudflare 区域的根域名不会被重置。
+// 用根域名作为 SNI、保留原子域名作为 Host，可正常拿到 feed，无需系统代理。
+const FRONTED_HOST = 'wechat2rss.bestblogs.dev';
+const FRONTED_SNI = 'bestblogs.dev';
+
+async function frontedAgentFor(url: string): Promise<https.Agent | null> {
+  try {
+    const hostname = new URL(url).hostname;
+    if (hostname !== FRONTED_HOST) return null;
+
+    const { address } = await dns.lookup(hostname, { family: 4 });
+    return new https.Agent({
+      servername: FRONTED_SNI,
+      lookup: (_hostname, options, callback) => {
+        if ((options as { all?: boolean })?.all) {
+          callback(null, [{ address, family: 4 }]);
+        } else {
+          callback(null, address, 4);
+        }
+      },
+    } as https.AgentOptions & { servername: string });
+  } catch {
+    return null;
+  }
+}
+
 export async function httpRequest<T = any>(
   method: 'GET' | 'POST',
   url: string,
@@ -265,6 +293,11 @@ export async function httpRequest<T = any>(
     }
   }
 
+  const frontedAgent = await frontedAgentFor(url);
+  if (frontedAgent) {
+    headers.Host = new URL(url).hostname;
+  }
+
   const config: AxiosRequestConfig = {
     method,
     url,
@@ -276,6 +309,7 @@ export async function httpRequest<T = any>(
     responseType: options.responseType === 'text' ? 'text' : 'json',
     transformResponse: options.responseType === 'text' ? [(data: string) => data] : undefined,
     validateStatus: () => true,
+    ...(frontedAgent ? { httpsAgent: frontedAgent, proxy: false } : {}),
   };
 
   for (let attempt = 0; attempt <= retries; attempt += 1) {

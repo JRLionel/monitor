@@ -11,7 +11,16 @@
  * 如果未配置，测试会跳过（不会失败）。
  */
 
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
+// 这些用例的 fallback 语义只依赖环境变量；把「界面保存的配置」读成空，
+// 避免本机 dev.db 里已配置的模型 Key 让"无 Key"用例意外走真实调用。
+vi.mock('../services/settings.js', () => ({
+  getSetting: async () => null,
+  putSetting: async () => {},
+  maskKey: (key: string) => (key.length <= 8 ? '****' : `${key.slice(0, 4)}****${key.slice(-4)}`),
+}));
+
 import { analyzeContent, expandKeyword, preMatchKeyword } from '../services/ai.js';
 
 const HAS_API_KEY = !!(

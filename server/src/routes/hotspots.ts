@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { prisma } from '../db.js';
 import { sortHotspots } from '../utils/sortHotspots.js';
 import { getHotspotSchedule, saveHotspotSchedule } from '../services/hotspot/schedule.js';
+import { beijingDateString, beijingDayWindow } from '../services/insight/heuristics.js';
 
 const router = Router();
 
@@ -126,18 +127,30 @@ router.get('/', async (req, res) => {
 // 获取热点统计
 router.get('/stats', async (req, res) => {
   try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const now = new Date();
+    // 北京时间自然日窗口，与热点雷达候选池口径保持一致
+    const { start: todayStart } = beijingDayWindow(beijingDateString(now));
+    const todayWindow = {
+      OR: [
+        { publishedAt: { gte: todayStart, lte: now } },
+        { publishedAt: null, createdAt: { gte: todayStart, lte: now } },
+      ],
+    };
 
     const [
       totalHotspots,
       todayHotspots,
       urgentHotspots,
-      sourceStats
+      sourceStats,
+      todaySourceStats,
+      newsSources,
+      wechatAccounts,
+      todayNewsGroups,
+      todayWechatGroups,
     ] = await Promise.all([
       prisma.hotspot.count(),
       prisma.hotspot.count({
-        where: { createdAt: { gte: today } }
+        where: { createdAt: { gte: todayStart } }
       }),
       prisma.hotspot.count({
         where: { importance: 'urgent' }
@@ -145,8 +158,73 @@ router.get('/stats', async (req, res) => {
       prisma.hotspot.groupBy({
         by: ['source'],
         _count: { source: true }
-      })
+      }),
+      prisma.hotspot.groupBy({
+        by: ['source'],
+        where: { createdAt: { gte: todayStart } },
+        _count: { source: true }
+      }),
+      prisma.source.findMany({
+        select: {
+          id: true,
+          slug: true,
+          name: true,
+          kind: true,
+          enabled: true,
+          lastOkAt: true,
+          lastError: true,
+        },
+      }),
+      prisma.wechatAccount.findMany({
+        select: {
+          id: true,
+          name: true,
+          isActive: true,
+          lastCheckedAt: true,
+          lastError: true,
+        },
+      }),
+      prisma.sourceItem.groupBy({
+        by: ['sourceId'],
+        where: { status: 'scored', backfill: false, ...todayWindow },
+        _count: { _all: true },
+      }),
+      prisma.wechatArticle.groupBy({
+        by: ['accountId'],
+        where: todayWindow,
+        _count: { _all: true },
+      }),
     ]);
+
+    const todayBySource = new Map(todaySourceStats.map(item => [item.source, item._count.source]));
+    const todayNewsBySourceId = new Map(todayNewsGroups.map(item => [item.sourceId, item._count._all]));
+    const todayWechatByAccountId = new Map(todayWechatGroups.map(item => [item.accountId, item._count._all]));
+
+    // 动态信源 + 公众号账号统一成「信息来源」列表，供数据来源弹窗与筛选使用
+    const radarSources = [
+      ...newsSources.map(source => ({
+        key: `news:${source.slug}`,
+        name: source.name,
+        type: 'news' as const,
+        kind: source.kind,
+        enabled: source.enabled,
+        candidateCount: todayNewsBySourceId.get(source.id) ?? 0,
+        hotspotCount: todayBySource.get(`news:${source.slug}`) ?? 0,
+        lastRunAt: source.lastOkAt?.toISOString() ?? null,
+        error: source.lastError ?? null,
+      })),
+      ...wechatAccounts.map(account => ({
+        key: `wechat:${account.id}`,
+        name: account.name,
+        type: 'wechat' as const,
+        kind: 'mp_account',
+        enabled: account.isActive,
+        candidateCount: todayWechatByAccountId.get(account.id) ?? 0,
+        hotspotCount: todayBySource.get(`wechat:${account.id}`) ?? 0,
+        lastRunAt: account.lastCheckedAt?.toISOString() ?? null,
+        error: account.lastError ?? null,
+      })),
+    ].sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.name.localeCompare(b.name));
 
     res.json({
       total: totalHotspots,
@@ -155,7 +233,8 @@ router.get('/stats', async (req, res) => {
       bySource: sourceStats.reduce((acc: Record<string, number>, item: { source: string; _count: { source: number } }) => {
         acc[item.source] = item._count.source;
         return acc;
-      }, {} as Record<string, number>)
+      }, {} as Record<string, number>),
+      sources: radarSources,
     });
   } catch (error) {
     console.error('Error fetching stats:', error);

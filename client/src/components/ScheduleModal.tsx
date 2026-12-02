@@ -192,14 +192,15 @@ export default function ScheduleModal({
           </div>
           <button
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-500 transition-all hover:bg-[#eef2f6] hover:text-[#0b1726]"
+            className="icon-btn-ghost"
+            aria-label="关闭"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* 模式切换 */}
-        <div className="grid grid-cols-2 gap-1 rounded-xl bg-[#f2f5f8] p-1">
+        <div className="seg-group w-full">
           {(
             [
               { key: 'interval', label: '定时刷新' },
@@ -209,12 +210,7 @@ export default function ScheduleModal({
             <button
               key={item.key}
               onClick={() => setMode(item.key)}
-              className={cn(
-                'rounded-lg py-2 text-xs font-medium transition-all',
-                mode === item.key
-                  ? 'bg-white text-[#0b1726] shadow-[0_8px_20px_-16px_rgba(11,23,38,0.9)]'
-                  : 'text-[#6f8194] hover:text-[#0b1726]'
-              )}
+              className={cn('seg flex-1 justify-center', mode === item.key && 'is-active')}
             >
               {item.label}
             </button>
@@ -260,14 +256,14 @@ export default function ScheduleModal({
         <div className="flex justify-end gap-2">
           <button
             onClick={onClose}
-            className="rounded-xl border border-[#dfe6ec] px-4 py-2 text-sm text-[#5f7183] transition-colors hover:text-[#0b1726]"
+            className="btn btn-ghost"
           >
             取消
           </button>
           <button
             onClick={handleSave}
             disabled={saving}
-            className="flex items-center gap-2 rounded-xl bg-[#0b1726] px-4 py-2 text-sm font-medium text-white transition-all hover:bg-[#16283d] disabled:opacity-50"
+            className="btn btn-primary"
           >
             {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             保存设置

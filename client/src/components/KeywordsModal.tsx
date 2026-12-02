@@ -65,7 +65,7 @@ export default function KeywordsModal({
           </div>
           <button
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-500 transition-all hover:bg-[#eef2f6] hover:text-[#0b1726]"
+            className="icon-btn-ghost"
             aria-label="关闭"
           >
             <X className="h-4 w-4" />
@@ -83,9 +83,7 @@ export default function KeywordsModal({
             />
             <motion.button
               type="submit"
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              className="flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-5 py-2.5 text-sm font-medium text-white shadow-lg shadow-blue-500/25"
+              className="btn btn-primary shrink-0"
             >
               <Plus className="h-4 w-4" />
               添加
@@ -112,19 +110,9 @@ export default function KeywordsModal({
                   <div className="flex items-center gap-2.5">
                     <button
                       onClick={() => onToggle(keyword.id)}
-                      className={cn(
-                        'relative h-5 w-9 rounded-full transition-all',
-                        keyword.isActive ? 'bg-[#1d4ed8]' : 'bg-[#c9d5df]'
-                      )}
+                      className={cn('toggle-switch', keyword.isActive && 'is-on')}
                       aria-label={keyword.isActive ? '停用' : '启用'}
-                    >
-                      <span
-                        className={cn(
-                          'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all',
-                          keyword.isActive ? 'left-[18px]' : 'left-0.5'
-                        )}
-                      />
-                    </button>
+                    />
                     <span
                       className={cn(
                         'text-sm font-medium',
@@ -142,7 +130,7 @@ export default function KeywordsModal({
 
                   <button
                     onClick={() => onDelete(keyword.id)}
-                    className="rounded-lg p-1.5 text-slate-500 opacity-0 transition-all hover:bg-red-500/10 hover:text-red-600 group-hover:opacity-100"
+                    className="icon-btn-ghost is-danger opacity-0 transition-opacity group-hover:opacity-100"
                     aria-label="删除"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
